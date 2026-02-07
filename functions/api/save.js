@@ -1,12 +1,9 @@
 export async function onRequestPost(context) {
   const { env, request } = context;
-  
-  if (!env.GH_TOKEN) return new Response(JSON.stringify({ error: "GH_TOKEN Missing" }), { status: 500 });
-
   const body = await request.json();
   const { id, name, elements, bgImage } = body;
-  
-  if (!id) return new Response(JSON.stringify({ error: "ID Missing" }), { status: 400 });
+
+  if (!env.GH_TOKEN || !id) return new Response(JSON.stringify({ error: "Config Error" }), { status: 500 });
 
   const path = `layouts/${id}.json`;
   const url = `https://api.github.com/repos/${env.GH_OWNER}/${env.GH_REPO}/contents/${path}`;
@@ -16,33 +13,18 @@ export async function onRequestPost(context) {
     "Content-Type": "application/json"
   };
 
-  // 上書き用のSHA取得
+  // 上書き用SHA取得
   let sha = null;
   const check = await fetch(url, { headers });
-  if (check.ok) {
-    sha = (await check.json()).sha;
-  }
+  if (check.ok) sha = (await check.json()).sha;
 
-  // データ作成
-  const saveData = { id, name, elements, bgImage, savedAt: new Date().toISOString() };
-  // Base64エンコード (UTF-8対応)
-  const content = btoa(unescape(encodeURIComponent(JSON.stringify(saveData, null, 2))));
-
-  const putBody = {
-    message: `Update ${name} (${id})`,
-    content: content,
-    sha: sha // 新規ならnull (undefined) でOK
-  };
-
+  // 保存
+  const content = btoa(unescape(encodeURIComponent(JSON.stringify({ id, name, elements, bgImage, updatedAt: new Date() }, null, 2))));
   const res = await fetch(url, {
     method: "PUT",
     headers,
-    body: JSON.stringify(putBody)
+    body: JSON.stringify({ message: `Save ${id}`, content, sha })
   });
 
-  if (!res.ok) {
-    return new Response(JSON.stringify({ error: await res.text() }), { status: res.status });
-  }
-
-  return new Response(JSON.stringify({ success: true, id }), { headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify({ success: res.ok }), { headers: { "Content-Type": "application/json" } });
 }
