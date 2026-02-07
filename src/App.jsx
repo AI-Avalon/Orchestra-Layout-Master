@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Stage, Layer, Group, Image as KonvaImage, Text as KonvaText, Transformer, Line, Rect } from 'react-konva';
 import useImage from 'use-image';
 import { v4 as uuidv4 } from 'uuid';
@@ -8,10 +8,11 @@ import jsPDF from "jspdf";
 import { 
   Save, Trash2, MoveUp, MoveDown, Layout, FolderOpen, 
   Download, FileText, Image as ImageIcon, Type, Search, 
-  Copy, Check, Share2, Monitor, Grid, Upload, Users, X, AlertCircle
+  Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
+  MousePointer2, CheckSquare, ArrowUp, ArrowDown, ArrowLeft, ArrowRight
 } from 'lucide-react';
 
-// --- 1. SVG画像の自動読み込み ---
+// --- SVG自動読み込み ---
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 const parseSvgStructure = () => {
   const structure = {};
@@ -25,11 +26,10 @@ const parseSvgStructure = () => {
   return structure;
 };
 
-// --- 2. アイテムコンポーネント ---
+// --- アイテムコンポーネント ---
 const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
-  const trRef = useRef();
 
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
@@ -39,13 +39,7 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
     else { height = maxSize; width = maxSize * ratio; }
   }
 
-  useEffect(() => {
-    if (isSelected && trRef.current) {
-      trRef.current.nodes([shapeRef.current]);
-      trRef.current.getLayer().batchDraw();
-    }
-  }, [isSelected, width, height]);
-
+  // テキスト編集
   const handleDblClick = () => {
     if (data.type === 'text') {
       const text = prompt("テキスト編集:", data.text);
@@ -54,124 +48,99 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   };
 
   return (
-    <>
-      <Group
-        id={data.id} x={data.x} y={data.y} rotation={data.rotation}
-        scaleX={data.scaleX || 1} scaleY={data.scaleY || 1}
-        ref={shapeRef} draggable onClick={onSelect} onTap={onSelect}
-        onDblClick={handleDblClick} onDblTap={handleDblClick}
-        onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
-        onTransformEnd={() => {
-          const node = shapeRef.current;
-          onChange({ 
-            ...data, x: node.x(), y: node.y(), rotation: node.rotation(), scaleX: node.scaleX(), scaleY: node.scaleY()
-          });
-        }}
-      >
-        {data.type === 'image' ? (
-          img ? <KonvaImage image={img} width={width} height={height} offsetX={width/2} offsetY={height/2} /> 
-              : <Rect width={40} height={40} fill="#f0f0f0" stroke="#ccc" offsetX={20} offsetY={20} />
-        ) : (
-          <KonvaText text={data.text} fontSize={20} fill="#333" fontFamily="sans-serif" offsetX={data.text.length*5} offsetY={10} />
-        )}
-      </Group>
-      {isSelected && <Transformer ref={trRef} boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox} />}
-    </>
+    <Group
+      id={data.id} x={data.x} y={data.y} rotation={data.rotation}
+      scaleX={data.scaleX || 1} scaleY={data.scaleY || 1}
+      ref={shapeRef} draggable onClick={onSelect} onTap={onSelect}
+      onDblClick={handleDblClick} onDblTap={handleDblClick}
+      onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
+      onTransformEnd={() => {
+        const node = shapeRef.current;
+        onChange({ 
+          ...data, x: node.x(), y: node.y(), rotation: node.rotation(), scaleX: node.scaleX(), scaleY: node.scaleY()
+        });
+      }}
+    >
+      {data.type === 'image' ? (
+        img ? <KonvaImage image={img} width={width} height={height} offsetX={width/2} offsetY={height/2} /> 
+            : <Rect width={40} height={40} fill="#f0f0f0" stroke="#ccc" offsetX={20} offsetY={20} />
+      ) : (
+        <KonvaText text={data.text} fontSize={20} fill="#333" fontFamily="sans-serif" offsetX={data.text.length*5} offsetY={10} />
+      )}
+    </Group>
   );
 };
 
 export default function App() {
   const [elements, setElements] = useState([]);
   const [bgImage, setBgImage] = useState(null);
-  const [selectedId, setSelectedId] = useState(null);
-  const [currentId, setCurrentId] = useState(uuidv4()); 
+  
+  // 複数選択用State (IDの配列)
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [multiSelectMode, setMultiSelectMode] = useState(false); // 複数選択モードフラグ
+
+  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
   const [projectName, setProjectName] = useState("無題のプロジェクト");
   
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
   const [projectsList, setProjectsList] = useState([]);
   const [copied, setCopied] = useState(false);
-  const [clipboard, setClipboard] = useState(null); // コピー用メモリ
-  
+  const [manualIdInput, setManualIdInput] = useState("");
+  const [clipboard, setClipboard] = useState([]); // クリップボードも配列対応
+
   const assets = useMemo(() => parseSvgStructure(), []);
   const stageRef = useRef(null);
+  const transformerRef = useRef(null);
 
-  // --- キーボード操作 (ショートカット) ---
+  // --- Transformerの制御 (複数選択対応) ---
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      // 入力フォームにフォーカスがある時は無効化
-      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (transformerRef.current && stageRef.current) {
+      const nodes = selectedIds.map(id => stageRef.current.findOne('#' + id)).filter(n => n);
+      transformerRef.current.nodes(nodes);
+      transformerRef.current.getLayer().batchDraw();
+    }
+  }, [selectedIds, elements]);
 
-      // 1. 削除 (Delete / Backspace)
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedId) {
-          setElements(prev => prev.filter(el => el.id !== selectedId));
-          setSelectedId(null);
-        }
+  // --- 選択ロジック ---
+  const handleSelect = (id) => {
+    if (multiSelectMode) {
+      // 複数選択モード: 既に選ばれていれば解除、なければ追加
+      if (selectedIds.includes(id)) {
+        setSelectedIds(selectedIds.filter(sid => sid !== id));
+      } else {
+        setSelectedIds([...selectedIds, id]);
       }
+    } else {
+      // 通常モード: 単一選択 (他は解除)
+      setSelectedIds([id]);
+    }
+  };
 
-      // 2. コピー (Ctrl+C / Cmd+C)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-        if (selectedId) {
-          const target = elements.find(el => el.id === selectedId);
-          if (target) {
-            setClipboard(target);
-            // 視覚的フィードバック（任意）
-            console.log("Copied:", target);
-          }
-        }
+  const clearSelection = () => setSelectedIds([]);
+
+  // --- 画面上コントローラー (移動) ---
+  const moveSelection = (dx, dy) => {
+    setElements(prev => prev.map(el => {
+      if (selectedIds.includes(el.id)) {
+        return { ...el, x: el.x + dx, y: el.y + dy };
       }
+      return el;
+    }));
+  };
 
-      // 3. 貼り付け (Ctrl+V / Cmd+V)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
-        if (clipboard) {
-          const newId = uuidv4();
-          const newElement = {
-            ...clipboard,
-            id: newId,
-            x: clipboard.x + 20, // 少しずらす
-            y: clipboard.y + 20
-          };
-          setElements(prev => [...prev, newElement]);
-          setSelectedId(newId); // 貼り付けたものを選択状態に
-        }
-      }
-
-      // 4. 矢印キーで微調整
-      if (selectedId) {
-        const step = e.shiftKey ? 10 : 1;
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-          e.preventDefault();
-          setElements(prev => prev.map(el => {
-            if (el.id !== selectedId) return el;
-            let { x, y } = el;
-            if (e.key === 'ArrowUp') y -= step;
-            if (e.key === 'ArrowDown') y += step;
-            if (e.key === 'ArrowLeft') x -= step;
-            if (e.key === 'ArrowRight') x += step;
-            return { ...el, x, y };
-          }));
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedId, clipboard, elements]);
-
-
-  // --- API連携 ---
+  // --- API連携: リスト取得 ---
   const fetchProjectList = async () => {
     try {
       const res = await fetch('/api/list');
       if (res.ok) setProjectsList(await res.json());
-    } catch (e) { console.error(e); }
+    } catch (e) {}
   };
   useEffect(() => { fetchProjectList(); }, []);
 
   // --- 保存 ---
   const saveToServer = async () => {
-    if(!currentId) return alert("IDエラー");
+    if(!currentId) return alert("IDを入力してください");
     try {
       const res = await fetch('/api/save', {
         method: 'POST',
@@ -183,7 +152,7 @@ export default function App() {
     } catch(e) { alert("通信エラー"); }
   };
 
-  // --- 読込 ---
+  // --- 読み込み ---
   const loadFromServer = async (targetId) => {
     if(!targetId) return;
     try {
@@ -203,7 +172,8 @@ export default function App() {
   const exportPPTX = () => {
     const pptx = new PptxGenJS();
     const slide = pptx.addSlide();
-    const pxToInch = 0.010416; 
+    const pxToInch = 0.010416;
+
     slide.addText(projectName, { x:0.2, y:0.2, fontSize:18, bold:true, color:'363636' });
 
     elements.forEach(el => {
@@ -226,11 +196,11 @@ export default function App() {
     setShowExportModal(false);
   };
 
-  // --- その他のエクスポート ---
+  // --- その他エクスポート ---
   const exportSimple = (type) => {
     const stage = stageRef.current;
     const fileName = `${projectName}_${currentId.slice(0,6)}`;
-    setSelectedId(null);
+    setSelectedIds([]); // 枠を消す
     setTimeout(() => {
         if(type === 'PDF') {
             const uri = stage.toDataURL({ pixelRatio: 2 });
@@ -257,75 +227,99 @@ export default function App() {
     }, 100);
   };
 
-  // --- ★修正版: リアルなオーケストラ配置アルゴリズム ---
-  const applyPreset = () => {
+  // --- 自動配置: 弦楽四重奏 (椅子4 + 譜面台4) ---
+  const applyQuartet = () => {
     const newEls = [];
-    const centerX = 600; // 指揮者の位置(X)
-    const centerY = 750; // 指揮者の位置(Y) - 画面下寄り
-    
-    // 配置パラメータ (半径, 開始角度, 終了角度, 人数, 楽器名)
-    // 角度は画面上が-90度。左側が-180度, 右側が0度。
-    // Konvaの座標系: 右が0, 下が90, 左が180, 上が270
-    // ここでは数学的な計算のため、指揮者から見て 左=210度, 右=330度 くらいで計算
-    
-    const sections = [
-      { r: 250, start: 190, end: 260, count: 12, name: '1st Violin' }, // 左手前
-      { r: 250, start: 280, end: 350, count: 10, name: 'Cello' },      // 右手前
-      { r: 350, start: 190, end: 260, count: 10, name: '2nd Violin' }, // 左奥
-      { r: 350, start: 280, end: 350, count: 8, name: 'Viola' },       // 右奥
-      { r: 450, start: 290, end: 340, count: 6, name: 'Contrabass' }   // 右最奥
-    ];
+    const centerX = 600, centerY = 600;
+    const radiusChair = 150;
+    const radiusStand = 100;
 
-    sections.forEach(sec => {
-      const step = (sec.end - sec.start) / (sec.count > 1 ? sec.count - 1 : 1);
-      
-      for(let i=0; i<sec.count; i++) {
-        const deg = sec.start + step * i;
-        const rad = deg * (Math.PI / 180);
-        
-        // 座標計算
-        const x = centerX + sec.r * Math.cos(rad);
-        const y = centerY + sec.r * Math.sin(rad);
-        
-        // 回転: 常に指揮者(中心)を向く
-        // アイコンは通常上向き(0deg)を基準とするため、中心への角度 + 90度
-        const rotation = deg + 90;
+    // 扇形の角度 (左から 1st, 2nd, Va, Vc)
+    const angles = [210, 240, 300, 330]; // 度
 
-        // アイコンがあればそれを使用、なければ椅子
-        // ※srcは実際の環境のパスに合わせて調整してください
-        // ここでは assets から "椅子" を探す簡易ロジック
-        let src = '';
-        const chairAsset = assets['人間・譜面台・椅子']?.find(a => a.name.includes('椅子'));
-        if(chairAsset) src = chairAsset.src;
+    angles.forEach(deg => {
+      const rad = deg * (Math.PI / 180);
+      const rot = deg + 90;
 
-        newEls.push({
-          id: uuidv4(),
-          type: 'image',
-          src: src, // 見つからなければ空(Rect表示)
-          name: sec.name, // 1st Vnなどを記録
-          x: x,
-          y: y,
-          rotation: rotation,
-          scaleX: 1, scaleY: 1
-        });
-      }
+      // 椅子
+      newEls.push({
+        id: uuidv4(), type: 'image', name: '椅子',
+        src: '/src/assets/svg/人間・譜面台・椅子/椅子.svg', // ※実際のパスに合わせてください
+        x: centerX + radiusChair * Math.cos(rad),
+        y: centerY + radiusChair * Math.sin(rad),
+        rotation: rot, scaleX: 1, scaleY: 1
+      });
+
+      // 譜面台 (少し内側)
+      newEls.push({
+        id: uuidv4(), type: 'image', name: '譜面台',
+        src: '/src/assets/svg/人間・譜面台・椅子/譜面台.svg',
+        x: centerX + radiusStand * Math.cos(rad),
+        y: centerY + radiusStand * Math.sin(rad),
+        rotation: rot, scaleX: 1, scaleY: 1
+      });
     });
 
     setElements([...elements, ...newEls]);
   };
 
+  // --- PC用ショートカットキー ---
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+      // 削除
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedIds.length > 0) {
+          setElements(prev => prev.filter(el => !selectedIds.includes(el.id)));
+          setSelectedIds([]);
+        }
+      }
+      // 矢印移動
+      const step = e.shiftKey ? 10 : 1;
+      if (e.key === 'ArrowUp') moveSelection(0, -step);
+      if (e.key === 'ArrowDown') moveSelection(0, step);
+      if (e.key === 'ArrowLeft') moveSelection(-step, 0);
+      if (e.key === 'ArrowRight') moveSelection(step, 0);
+
+      // コピー (Ctrl+C)
+      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+        const targets = elements.filter(el => selectedIds.includes(el.id));
+        if (targets.length > 0) setClipboard(targets);
+      }
+      // 貼り付け (Ctrl+V)
+      if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+        if (clipboard.length > 0) {
+          const newItems = clipboard.map(item => ({
+            ...item, id: uuidv4(), x: item.x + 20, y: item.y + 20
+          }));
+          setElements(prev => [...prev, ...newItems]);
+          setSelectedIds(newItems.map(i => i.id));
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedIds, elements, clipboard]);
+
+  // --- 背景インポート ---
   const handleBgImport = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => setBgImage(reader.result);
-      reader.readAsDataURL(file);
+    if(file){
+       const reader = new FileReader();
+       reader.onload = () => setBgImage(reader.result);
+       reader.readAsDataURL(file);
     }
   };
 
+  // --- Z順序 ---
   const moveZ = (dir) => {
-    if (!selectedId) return;
-    const idx = elements.findIndex(e => e.id === selectedId);
+    // 選択されたものをまとめて移動させるのは複雑なため、
+    // 最初の1つに対して操作するか、または選択解除して再描画させる
+    // ここでは簡易的に「選択中の最後のID」を基準にする
+    const targetId = selectedIds[selectedIds.length - 1];
+    if (!targetId) return;
+    const idx = elements.findIndex(e => e.id === targetId);
     if (idx === -1) return;
     const newEls = [...elements];
     if (dir === 'up' && idx < newEls.length-1) [newEls[idx], newEls[idx+1]] = [newEls[idx+1], newEls[idx]];
@@ -337,7 +331,7 @@ export default function App() {
     <div className="flex h-screen bg-[#F1F5F9] font-sans text-slate-800 overflow-hidden">
       
       {/* サイドバー */}
-      <aside className="w-80 bg-white border-r border-slate-200 flex flex-col z-20 shadow-xl">
+      <aside className="w-80 bg-white border-r border-slate-200 flex flex-col z-20 shadow-xl hidden md:flex">
         <div className="p-5 bg-white border-b">
           <h1 className="font-extrabold text-xl text-indigo-600 flex items-center gap-2">
             <Layout size={24} /> StagePro
@@ -345,22 +339,29 @@ export default function App() {
         </div>
         
         <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
-          {/* ボタン群 */}
+          {/* テキスト & プリセット */}
           <div className="grid grid-cols-2 gap-2">
             <button onClick={() => {const t=prompt("テキスト:"); if(t) setElements([...elements, {id:uuidv4(), type:'text', text:t, x:600, y:400}])}} 
               className="py-3 bg-indigo-50 text-indigo-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-100 transition">
               <Type size={16}/> 文字追加
             </button>
-            <button onClick={applyPreset} className="py-3 bg-slate-50 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-100 transition">
-              <Users size={16}/> 弦楽編成(自動)
+            <button onClick={applyQuartet} className="py-3 bg-slate-50 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-100 transition">
+              <Users size={16}/> 弦楽四重奏
             </button>
           </div>
 
-          <div className="text-[10px] text-slate-400 text-center py-1">
-             Ctrl+C:コピー / Ctrl+V:貼付 / Del:削除
+          <div className="flex items-center gap-2 py-2 px-1">
+             <button 
+               onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) clearSelection();}} 
+               className={`flex-1 py-2 text-xs font-bold rounded-lg border flex items-center justify-center gap-2 transition
+                 ${multiSelectMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}`}
+             >
+               {multiSelectMode ? <CheckSquare size={14}/> : <MousePointer2 size={14}/>}
+               複数選択: {multiSelectMode ? 'ON' : 'OFF'}
+             </button>
           </div>
 
-          {/* SVGアセット */}
+          {/* SVGリスト */}
           {Object.entries(assets).map(([folder, items]) => (
             <details key={folder} className="group">
               <summary className="flex items-center justify-between cursor-pointer p-3 hover:bg-slate-50 rounded-lg transition font-bold text-xs text-slate-500 uppercase tracking-widest select-none">
@@ -381,6 +382,7 @@ export default function App() {
           ))}
         </div>
         
+        {/* 背景インポート */}
         <div className="p-4 border-t bg-slate-50">
           <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition text-xs font-bold text-slate-500">
             <Upload size={16}/> 舞台図(下絵)読込
@@ -393,44 +395,84 @@ export default function App() {
       <main className="flex-1 flex flex-col relative">
         <header className="h-16 bg-white/90 backdrop-blur-md border-b px-6 flex items-center justify-between z-10">
           <div className="flex items-center gap-4">
-             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-xl font-bold bg-transparent outline-none w-64 placeholder-slate-300" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 group focus-within:ring-2 focus-within:ring-indigo-500">
+             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-xl font-bold bg-transparent outline-none w-40 md:w-64 placeholder-slate-300" placeholder="プロジェクト名"/>
+             <div className="hidden md:flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 group focus-within:ring-2 focus-within:ring-indigo-500">
                <span className="text-xs font-mono text-slate-500">ID:</span>
-               <input value={currentId} onChange={(e)=>setCurrentId(e.target.value)} className="bg-transparent text-xs font-mono font-bold text-slate-800 outline-none w-64" />
+               <input value={currentId} onChange={(e)=>setCurrentId(e.target.value)} className="bg-transparent text-xs font-mono font-bold text-slate-800 outline-none w-24" />
                <Copy size={12} className="text-slate-400 cursor-pointer hover:text-indigo-600" onClick={()=>{navigator.clipboard.writeText(currentId); setCopied(true); setTimeout(()=>setCopied(false), 2000);}}/>
                {copied && <span className="text-[10px] text-green-500">Copied!</span>}
              </div>
           </div>
 
-          <div className="flex items-center gap-3">
-             {selectedId && (
-               <div className="flex bg-slate-100 rounded-full p-1 mr-4 animate-in fade-in zoom-in">
-                 <button onClick={()=>moveZ('up')} className="p-2 hover:bg-white rounded-full text-slate-600"><MoveUp size={16}/></button>
-                 <button onClick={()=>moveZ('down')} className="p-2 hover:bg-white rounded-full text-slate-600"><MoveDown size={16}/></button>
-                 <button onClick={()=>setElements(elements.filter(e=>e.id!==selectedId))} className="p-2 hover:bg-red-100 text-red-500 rounded-full"><Trash2 size={16}/></button>
+          <div className="flex items-center gap-2 md:gap-3">
+             {/* モバイル用複数選択トグル */}
+             <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) clearSelection();}} 
+                className={`md:hidden p-2 rounded-full border ${multiSelectMode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500'}`}>
+                <CheckSquare size={18}/>
+             </button>
+
+             {selectedIds.length > 0 && (
+               <div className="flex bg-slate-100 rounded-full p-1 mr-2 animate-in fade-in zoom-in">
+                 <button onClick={()=>moveZ('up')} className="p-2 hover:bg-white rounded-full text-slate-600 hidden md:block"><MoveUp size={16}/></button>
+                 <button onClick={()=>moveZ('down')} className="p-2 hover:bg-white rounded-full text-slate-600 hidden md:block"><MoveDown size={16}/></button>
+                 <button onClick={()=>{
+                    setElements(prev => prev.filter(el => !selectedIds.includes(el.id)));
+                    setSelectedIds([]);
+                 }} className="p-2 hover:bg-red-100 text-red-500 rounded-full"><Trash2 size={16}/></button>
                </div>
              )}
-             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={16}/> 読込</button>
-             <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={16}/> 出力</button>
-             <button onClick={saveToServer} className="btn-primary"><Save size={16}/> 保存</button>
+             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={16}/> <span className="hidden md:inline">読込</span></button>
+             <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={16}/> <span className="hidden md:inline">出力</span></button>
+             <button onClick={saveToServer} className="btn-primary"><Save size={16}/> <span className="hidden md:inline">保存</span></button>
           </div>
         </header>
 
-        <div className="flex-1 bg-slate-100 overflow-auto flex justify-center items-center p-8 custom-scrollbar">
+        {/* キャンバス */}
+        <div className="flex-1 bg-slate-100 overflow-auto flex justify-center items-center p-4 md:p-8 custom-scrollbar relative">
           <div className="bg-white shadow-2xl rounded-lg overflow-hidden border border-slate-200 relative">
-             <Stage width={1189} height={841} ref={stageRef} onMouseDown={e => e.target === e.target.getStage() && setSelectedId(null)}>
+             <Stage width={1189} height={841} ref={stageRef} 
+               onMouseDown={e => {
+                  if(e.target === e.target.getStage()) clearSelection();
+               }}
+               onTouchStart={e => {
+                  if(e.target === e.target.getStage()) clearSelection();
+               }}
+             >
                <Layer>
                  {bgImage && <KonvaImage image={useImage(bgImage)[0]} width={1189} height={841} opacity={0.5}/>}
                  {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,841]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,1189,i*50]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
-                 {elements.map((el) => <StageElement key={el.id} data={el} isSelected={el.id === selectedId} onSelect={()=>setSelectedId(el.id)} onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))} />)}
+                 
+                 {elements.map((el) => (
+                   <StageElement 
+                     key={el.id} data={el} 
+                     isSelected={selectedIds.includes(el.id)} 
+                     onSelect={() => handleSelect(el.id)} 
+                     onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))} 
+                   />
+                 ))}
+                 
+                 <Transformer ref={transformerRef} boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox} />
                </Layer>
              </Stage>
           </div>
+
+          {/* モバイル/タブレット用: 画面上コントローラー (移動) */}
+          {selectedIds.length > 0 && (
+            <div className="fixed bottom-8 right-8 flex flex-col items-center gap-1 bg-white/90 backdrop-blur p-2 rounded-2xl shadow-xl border border-slate-200 z-50">
+               <span className="text-[10px] font-bold text-slate-400">MOVE</span>
+               <button onClick={()=>moveSelection(0, -10)} className="p-2 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200"><ArrowUp size={20}/></button>
+               <div className="flex gap-1">
+                 <button onClick={()=>moveSelection(-10, 0)} className="p-2 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200"><ArrowLeft size={20}/></button>
+                 <button onClick={()=>moveSelection(10, 0)} className="p-2 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200"><ArrowRight size={20}/></button>
+               </div>
+               <button onClick={()=>moveSelection(0, 10)} className="p-2 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200"><ArrowDown size={20}/></button>
+            </div>
+          )}
         </div>
       </main>
 
-      {/* モダル類は前回同様のため省略しませんが、スペース節約のため同じ構造と仮定 */}
+      {/* モーダル類 (前回と同様のため省略なし) */}
       {showExportModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-lg animate-in zoom-in-95">
@@ -439,6 +481,7 @@ export default function App() {
               <button onClick={exportPPTX} className="export-card group">
                 <div className="bg-orange-100 text-orange-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><Monitor size={32}/></div>
                 <span className="font-bold text-slate-700">PowerPoint</span>
+                <span className="text-xs text-slate-400 mt-1">動かせる形式</span>
               </button>
               <button onClick={()=>exportSimple('PDF')} className="export-card group">
                 <div className="bg-red-100 text-red-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><FileText size={32}/></div>
