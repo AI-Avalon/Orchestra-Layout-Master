@@ -8,7 +8,7 @@ import jsPDF from "jspdf";
 import { 
   Save, Trash2, MoveUp, MoveDown, Layout, FolderOpen, 
   Download, FileText, Image as ImageIcon, Type, Search, 
-  Copy, Check, Share2, Monitor, Grid, Upload, Users, RefreshCw, X
+  Copy, Check, Share2, Monitor, Grid, Upload, Users, X, RefreshCw, AlertCircle
 } from 'lucide-react';
 
 // --- 1. SVG画像の自動読み込み ---
@@ -25,7 +25,7 @@ const parseSvgStructure = () => {
   return structure;
 };
 
-// --- 2. アイテムコンポーネント ---
+// --- 2. ステージ要素 ---
 const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
@@ -84,160 +84,162 @@ export default function App() {
   const [elements, setElements] = useState([]);
   const [bgImage, setBgImage] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
-  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8)); // 編集可能なID
+  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
   const [projectName, setProjectName] = useState("無題のプロジェクト");
+  
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
   const [projectsList, setProjectsList] = useState([]);
-  const [copied, setCopied] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
 
   const assets = useMemo(() => parseSvgStructure(), []);
   const stageRef = useRef(null);
 
   // --- API連携: リスト取得 ---
   const fetchProjectList = async () => {
+    setIsLoading(true);
+    setErrorMsg(null);
     try {
       const res = await fetch('/api/list');
-      if (res.ok) setProjectsList(await res.json());
-    } catch (e) {}
+      const data = await res.json();
+      
+      if (!res.ok) {
+        // APIがエラーを返した場合
+        throw new Error(data.error || "API Error");
+      }
+      setProjectsList(data);
+    } catch (e) {
+      console.error("Fetch Error:", e);
+      setErrorMsg("リスト取得失敗: Cloudflareの環境変数設定を確認してください。");
+    } finally {
+      setIsLoading(false);
+    }
   };
+  
   useEffect(() => { fetchProjectList(); }, []);
 
-  // --- 機能: サーバー保存 (IDを明示的に保存) ---
+  // --- 機能: 保存 ---
   const saveToServer = async () => {
     if(!currentId) return alert("IDを入力してください");
+    setIsLoading(true);
     try {
-      // bgImageも含めて保存
-      const saveData = { 
-        id: currentId, // ファイル名になるID
-        name: projectName, 
-        elements, 
-        bgImage, // 背景画像データも含める
-        savedAt: new Date().toISOString()
-      };
-
       const res = await fetch('/api/save', {
         method: 'POST',
-        body: JSON.stringify(saveData)
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          id: currentId, name: projectName, elements, bgImage 
+        })
       });
-      if (res.ok) { alert(`ID: ${currentId} で保存しました！`); fetchProjectList(); }
-      else alert("保存に失敗しました。");
+      const data = await res.json();
+      
+      if (res.ok) {
+        alert("保存しました！");
+        fetchProjectList();
+      } else {
+        alert(`保存失敗: ${data.error}`);
+      }
     } catch(e) { alert("通信エラー"); }
+    finally { setIsLoading(false); }
   };
 
   // --- 機能: 読み込み ---
-  const loadProject = async (targetId) => {
-    // 実際には /api/load?id=xxx を実装する必要がありますが
-    // ここではリストから選択されたIDをセットするシミュレーション
-    alert(`サーバーから ${targetId}.json を読み込みます(API実装必要)`);
-    // 実装例:
-    // const res = await fetch(`/api/load?id=${targetId}`);
-    // const data = await res.json();
-    // setCurrentId(data.id);
-    // setProjectName(data.name);
-    // setElements(data.elements);
-    // setBgImage(data.bgImage);
-    setShowLoadModal(false);
-  };
-
-  // --- 機能: 高度なPowerPointエクスポート (位置補正付き) ---
-  const exportPPTX = async () => {
-    const pptx = new PptxGenJS();
-    const slide = pptx.addSlide();
-    const pxToInch = 0.010416; // 96dpi conversion
-
-    slide.addText(projectName, { x:0.2, y:0.2, fontSize:18, bold:true, color:'363636' });
-
-    for (const el of elements) {
-      // Konvaは中心基準(offsetX/Y使用時)、PPTは左上基準
-      // スケールも考慮して補正
-      const scaleX = el.scaleX || 1;
-      const scaleY = el.scaleY || 1;
-      
-      // 元のサイズ(概算)
-      let baseW = 50, baseH = 50; 
-      if(el.type === 'text') { baseW = 100; baseH = 20; }
-      else { baseW = 80; baseH = 80; } // SvgElementのmaxSizeと合わせる
-
-      const finalW = baseW * scaleX * pxToInch;
-      const finalH = baseH * scaleY * pxToInch;
-      const finalX = (el.x * pxToInch) - (finalW / 2);
-      const finalY = (el.y * pxToInch) - (finalH / 2);
-
-      if (el.type === 'image') {
-        slide.addImage({
-          path: el.src,
-          x: finalX, y: finalY, w: finalW, h: finalH,
-          rotate: el.rotation || 0
-        });
-      } else if (el.type === 'text') {
-        slide.addText(el.text, {
-          x: finalX, y: finalY, fontSize: 12, rotate: el.rotation || 0, color:'000000'
-        });
+  const loadFromServer = async (targetId) => {
+    if(!targetId) return;
+    setIsLoading(true);
+    try {
+      const res = await fetch(`/api/load?id=${targetId}`);
+      if (res.ok) {
+        const data = await res.json();
+        setCurrentId(data.id);
+        setProjectName(data.name || "無題");
+        setElements(data.elements || []);
+        setBgImage(data.bgImage || null);
+        setShowLoadModal(false);
+      } else {
+        alert("読み込み失敗: ファイルが見つかりません");
       }
-    }
-    pptx.writeFile({ fileName: `${projectName}.pptx` });
-    setShowExportModal(false);
+    } catch (e) { alert("通信エラー"); }
+    finally { setIsLoading(false); }
   };
 
-  // --- 機能: その他のエクスポート ---
-  const exportSimple = (type) => {
-    const stage = stageRef.current;
-    const fileName = `${projectName}_${currentId}`;
-    setSelectedId(null); // 枠を消す
-
+  // --- 機能: エクスポート (ここを修正) ---
+  const handleExportAction = async (type) => {
+    if (!stageRef.current) return;
+    
+    // 選択枠を消してからキャプチャする
+    setSelectedId(null);
+    
+    // レンダリング待ちのために少し遅延させる
     setTimeout(() => {
-        if(type === 'PDF') {
-            const uri = stage.toDataURL({ pixelRatio: 2 });
-            const doc = new jsPDF('l', 'px', [1189, 841]);
-            doc.addImage(uri, 'PNG', 0, 0, 1189, 841);
-            doc.save(`${fileName}.pdf`);
+      try {
+        const stage = stageRef.current;
+        const fileName = `${projectName}_${currentId}`;
+
+        if (type === 'PPTX') {
+          const pptx = new PptxGenJS();
+          const slide = pptx.addSlide();
+          const pxToInch = 0.010416; // 96dpi
+
+          slide.addText(projectName, { x:0.2, y:0.2, fontSize:18, bold:true, color:'363636' });
+
+          // オブジェクトごとの出力
+          elements.forEach(el => {
+             const w = (el.type==='text' ? 100 : 80) * (el.scaleX||1) * pxToInch;
+             const h = (el.type==='text' ? 30 : 80) * (el.scaleY||1) * pxToInch;
+             const x = (el.x * pxToInch) - (w/2);
+             const y = (el.y * pxToInch) - (h/2);
+
+             if(el.type === 'image') {
+               slide.addImage({ path: el.src, x, y, w, h, rotate: el.rotation||0 });
+             } else {
+               slide.addText(el.text, { x, y, fontSize:12, rotate:el.rotation||0, color:'000000' });
+             }
+          });
+          pptx.writeFile({ fileName: `${fileName}.pptx` });
+
+        } else if (type === 'PDF') {
+          const uri = stage.toDataURL({ pixelRatio: 2 });
+          const doc = new jsPDF('l', 'px', [1189, 841]);
+          doc.addImage(uri, 'PNG', 0, 0, 1189, 841);
+          doc.save(`${fileName}.pdf`);
+
         } else if (type === 'JPG') {
-            const uri = stage.toDataURL({ pixelRatio: 3, mimeType: 'image/jpeg' });
-            const link = document.createElement('a');
-            link.download = `${fileName}.jpg`; link.href = uri; link.click();
+          const uri = stage.toDataURL({ pixelRatio: 3, mimeType: 'image/jpeg' });
+          const link = document.createElement('a');
+          link.download = `${fileName}.jpg`;
+          link.href = uri;
+          link.click();
+
         } else if (type === 'EXCEL') {
-            const summary = elements.reduce((acc, el) => {
-                const key = el.type === 'text' ? 'テキスト' : el.name || 'アイテム';
-                acc[key] = (acc[key] || 0) + 1;
-                return acc;
-            }, {});
-            const ws = XLSX.utils.json_to_sheet(Object.entries(summary).map(([k,v])=>({ "品目":k, "数量":v })));
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, "List");
-            XLSX.writeFile(wb, `${fileName}.xlsx`);
+          const summary = elements.reduce((acc, el) => {
+             const key = el.type==='text' ? 'テキスト' : el.name || 'アイテム';
+             acc[key] = (acc[key] || 0) + 1;
+             return acc;
+          }, {});
+          const ws = XLSX.utils.json_to_sheet(Object.entries(summary).map(([k,v])=>({ "品目":k, "数量":v })));
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, "List");
+          XLSX.writeFile(wb, `${fileName}.xlsx`);
         }
-        setShowExportModal(false);
+      } catch (e) {
+        console.error(e);
+        alert("出力エラー: ブラウザの設定を確認してください");
+      }
+      setShowExportModal(false);
     }, 100);
   };
 
-  // --- 機能: 背景画像インポート ---
+  // --- その他の機能 ---
   const handleBgImport = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => setBgImage(reader.result);
-      reader.readAsDataURL(file);
+    if(file){
+       const reader = new FileReader();
+       reader.onload = () => setBgImage(reader.result);
+       reader.readAsDataURL(file);
     }
   };
 
-  // --- 機能: プリセット配置 (自動整列) ---
-  const applyPreset = () => {
-    const newEls = [];
-    const centerX = 600, centerY = 600, radius = 300;
-    // 弦楽器の扇形配置サンプル
-    for(let i=0; i<10; i++){
-        const angle = (200 + (140/9)*i) * (Math.PI/180);
-        newEls.push({
-            id: uuidv4(), type: 'image', src: '/src/assets/svg/人間・譜面台・椅子/椅子.svg', // パスは環境に合わせて調整
-            name: '椅子', x: centerX + radius * Math.cos(angle), y: centerY + radius * Math.sin(angle),
-            rotation: (angle * 180 / Math.PI) + 90
-        });
-    }
-    setElements([...elements, ...newEls]);
-  };
-
-  // --- 機能: Z順序 ---
   const moveZ = (dir) => {
     if (!selectedId) return;
     const idx = elements.findIndex(e => e.id === selectedId);
@@ -249,41 +251,41 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen bg-[#F8FAFC] font-sans text-slate-800 overflow-hidden">
+    <div className="flex h-screen bg-[#F1F5F9] font-sans text-slate-800 overflow-hidden">
       
       {/* サイドバー */}
       <aside className="w-80 bg-white border-r border-slate-200 flex flex-col z-20 shadow-xl">
-        <div className="p-5 border-b bg-white flex justify-between items-center">
-          <h1 className="font-extrabold text-xl tracking-tight text-indigo-600 flex items-center gap-2">
+        <div className="p-5 bg-white border-b">
+          <h1 className="font-extrabold text-xl text-indigo-600 flex items-center gap-2">
             <Layout size={24} /> StagePro
           </h1>
         </div>
         
-        <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
-          {/* テキスト追加 */}
+        {errorMsg && (
+           <div className="p-4 bg-red-50 border-b border-red-100 flex items-start gap-2">
+             <AlertCircle size={16} className="text-red-500 mt-0.5 shrink-0"/>
+             <p className="text-xs text-red-600">{errorMsg}</p>
+           </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar">
           <button onClick={() => {
             const t = prompt("テキスト:");
-            if(t) setElements([...elements, { id:uuidv4(), type:'text', text:t, x:600, y:400 }]);
+            if(t) setElements([...elements, {id:uuidv4(), type:'text', text:t, x:600, y:400}]);
           }} className="w-full py-3 bg-indigo-50 text-indigo-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-100 transition">
-            <Type size={16}/> テキスト追加
+            <Type size={16}/> 文字追加
           </button>
 
-          {/* プリセット */}
-          <button onClick={applyPreset} className="w-full py-3 bg-slate-50 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-100 transition">
-            <Users size={16}/> 弦楽器(自動配置)
-          </button>
-
-          {/* アセットリスト */}
           {Object.entries(assets).map(([folder, items]) => (
             <details key={folder} className="group">
               <summary className="flex items-center justify-between cursor-pointer p-3 hover:bg-slate-50 rounded-lg transition font-bold text-xs text-slate-500 uppercase tracking-widest select-none">
                 <span className="flex items-center gap-2"><FolderOpen size={14}/> {folder}</span>
-                <FolderOpen size={14} className="group-open:hidden text-slate-300"/>
                 <FolderOpen size={14} className="hidden group-open:block text-indigo-500"/>
               </summary>
               <div className="grid grid-cols-3 gap-2 pl-2 pb-2 mt-1">
                 {items.map(item => (
-                  <button key={item.name} onClick={() => setElements([...elements, { id:uuidv4(), type:'image', src:item.src, name:item.name, x:600, y:450 }])}
+                  <button key={item.name} 
+                    onClick={() => setElements([...elements, { id:uuidv4(), type:'image', src:item.src, name:item.name, x:600, y:450, rotation:0 }])}
                     className="aspect-square flex flex-col items-center justify-center bg-white border border-slate-100 rounded-xl hover:border-indigo-500 hover:shadow-md transition p-1 group/item">
                     <img src={item.src} className="w-full h-8 object-contain mb-1" />
                     <span className="text-[9px] truncate w-full text-center text-slate-400 group-hover/item:text-indigo-600">{item.name}</span>
@@ -293,53 +295,44 @@ export default function App() {
             </details>
           ))}
         </div>
-
-        {/* 背景インポートエリア */}
+        
         <div className="p-4 border-t bg-slate-50">
-            <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition text-xs font-bold text-slate-500">
-                <Upload size={16}/> 舞台図(下絵)読込
-                <input type="file" accept="image/*" className="hidden" onChange={handleBgImport}/>
-            </label>
+          <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition text-xs font-bold text-slate-500">
+            <Upload size={16}/> 舞台図読込
+            <input type="file" accept="image/*" className="hidden" onChange={handleBgImport}/>
+          </label>
         </div>
       </aside>
 
-      {/* メインエリア */}
+      {/* メイン */}
       <main className="flex-1 flex flex-col relative">
         <header className="h-16 bg-white/90 backdrop-blur-md border-b px-6 flex items-center justify-between z-10">
           <div className="flex items-center gap-4">
              <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-xl font-bold bg-transparent outline-none w-64 placeholder-slate-300" placeholder="プロジェクト名"/>
-             
-             {/* 編集可能なID入力欄 */}
-             <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 group focus-within:ring-2 focus-within:ring-indigo-500">
+             <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200">
                <span className="text-xs font-mono text-slate-500">ID:</span>
-               <input 
-                 value={currentId} 
-                 onChange={(e) => setCurrentId(e.target.value)} 
-                 className="bg-transparent text-xs font-mono font-bold text-slate-800 outline-none w-24"
-                 placeholder="IDを入力"
-               />
-               <Copy size={12} className="text-slate-400 cursor-pointer hover:text-indigo-600" onClick={()=>{navigator.clipboard.writeText(currentId); alert("Copied!");}}/>
+               <input value={currentId} onChange={(e)=>setCurrentId(e.target.value)} className="bg-transparent text-xs font-mono font-bold text-slate-800 outline-none w-24" placeholder="ID入力"/>
              </div>
           </div>
 
           <div className="flex items-center gap-3">
              {selectedId && (
                <div className="flex bg-slate-100 rounded-full p-1 mr-4 animate-in fade-in zoom-in">
-                 <button onClick={()=>moveZ('up')} className="p-2 hover:bg-white rounded-full text-slate-600"><MoveUp size={16}/></button>
-                 <button onClick={()=>moveZ('down')} className="p-2 hover:bg-white rounded-full text-slate-600"><MoveDown size={16}/></button>
+                 <button onClick={()=>moveZ('up')} className="p-2 hover:bg-white rounded-full"><MoveUp size={16}/></button>
+                 <button onClick={()=>moveZ('down')} className="p-2 hover:bg-white rounded-full"><MoveDown size={16}/></button>
                  <button onClick={()=>setElements(elements.filter(e=>e.id!==selectedId))} className="p-2 hover:bg-red-100 text-red-500 rounded-full"><Trash2 size={16}/></button>
                </div>
              )}
-
-             <button onClick={() => setShowLoadModal(true)} className="btn-secondary"><Search size={16}/> 読込</button>
+             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={16}/> 読込</button>
              <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={16}/> 出力</button>
-             <button onClick={saveToServer} className="btn-primary"><Save size={16}/> 保存</button>
+             <button onClick={saveToServer} className="btn-primary" disabled={isLoading}>
+                {isLoading ? <RefreshCw size={16} className="animate-spin"/> : <Save size={16}/>} 保存
+             </button>
           </div>
         </header>
 
-        {/* キャンバス */}
         <div className="flex-1 bg-slate-100 overflow-auto flex justify-center items-center p-8 custom-scrollbar">
-          <div className="bg-white shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] rounded-lg overflow-hidden border border-slate-200 relative">
+          <div className="bg-white shadow-2xl rounded-lg overflow-hidden border border-slate-200 relative">
              <Stage width={1189} height={841} ref={stageRef} onMouseDown={e => e.target === e.target.getStage() && setSelectedId(null)}>
                <Layer>
                  {bgImage && <KonvaImage image={useImage(bgImage)[0]} width={1189} height={841} opacity={0.5}/>}
@@ -354,59 +347,52 @@ export default function App() {
 
       {/* エクスポートモーダル */}
       {showExportModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-lg animate-in zoom-in-95 duration-200">
-            <h2 className="text-xl font-bold mb-6 flex items-center gap-2"><Share2 className="text-indigo-600"/> 形式を選択してエクスポート</h2>
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-lg animate-in zoom-in-95">
+            <h2 className="text-xl font-bold mb-6 flex items-center gap-2"><Share2 className="text-indigo-600"/> 出力形式を選択</h2>
             <div className="grid grid-cols-2 gap-4">
-              <button onClick={exportPPTX} className="export-card group">
+              <button onClick={()=>handleExportAction('PPTX')} className="export-card group">
                 <div className="bg-orange-100 text-orange-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><Monitor size={32}/></div>
                 <span className="font-bold text-slate-700">PowerPoint</span>
-                <span className="text-xs text-slate-400 mt-1">動かせるオブジェクト形式</span>
               </button>
-              <button onClick={()=>exportSimple('PDF')} className="export-card group">
+              <button onClick={()=>handleExportAction('PDF')} className="export-card group">
                 <div className="bg-red-100 text-red-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><FileText size={32}/></div>
-                <span className="font-bold text-slate-700">PDF Document</span>
-                <span className="text-xs text-slate-400 mt-1">印刷用・高画質</span>
+                <span className="font-bold text-slate-700">PDF</span>
               </button>
-              <button onClick={()=>exportSimple('JPG')} className="export-card group">
+              <button onClick={()=>handleExportAction('JPG')} className="export-card group">
                 <div className="bg-blue-100 text-blue-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><ImageIcon size={32}/></div>
-                <span className="font-bold text-slate-700">JPEG Image</span>
-                <span className="text-xs text-slate-400 mt-1">画像として保存</span>
+                <span className="font-bold text-slate-700">JPEG</span>
               </button>
-              <button onClick={()=>exportSimple('EXCEL')} className="export-card group">
+              <button onClick={()=>handleExportAction('EXCEL')} className="export-card group">
                 <div className="bg-green-100 text-green-600 p-4 rounded-full mb-3 group-hover:scale-110 transition"><Grid size={32}/></div>
-                <span className="font-bold text-slate-700">Excel List</span>
-                <span className="text-xs text-slate-400 mt-1">備品数を自動集計</span>
+                <span className="font-bold text-slate-700">Excel</span>
               </button>
             </div>
-            <button onClick={() => setShowExportModal(false)} className="mt-6 w-full py-3 text-slate-400 font-bold hover:bg-slate-50 rounded-xl">キャンセル</button>
+            <button onClick={()=>setShowExportModal(false)} className="mt-6 w-full py-3 text-slate-400 font-bold hover:bg-slate-50 rounded-xl">キャンセル</button>
           </div>
         </div>
       )}
 
-      {/* 読み込みモーダル */}
+      {/* 読込モーダル */}
       {showLoadModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl p-6 w-96 animate-in zoom-in-95">
              <div className="flex justify-between items-center mb-4">
                <h2 className="text-lg font-bold">プロジェクト読込</h2>
-               <button onClick={() => setShowLoadModal(false)} className="p-1 hover:bg-slate-100 rounded-full"><X size={16}/></button>
+               <button onClick={()=>setShowLoadModal(false)}><X size={20}/></button>
              </div>
-             
-             <div className="max-h-60 overflow-y-auto mb-4 border rounded-xl">
-               {projectsList.length === 0 && <p className="p-4 text-xs text-slate-400 text-center">保存されたプロジェクトはありません</p>}
+             <div className="max-h-64 overflow-y-auto mb-4 border rounded-xl bg-slate-50">
                {projectsList.map(p => (
-                 <button key={p.name} onClick={() => loadProject(p.name.replace('.json',''))} className="w-full text-left p-3 text-sm hover:bg-indigo-50 hover:text-indigo-700 border-b last:border-0 transition flex items-center justify-between group">
-                   <span>{p.name.replace('.json','')}</span>
+                 <button key={p.name} onClick={()=>loadFromServer(p.name.replace('.json',''))} className="w-full text-left p-3 text-sm border-b last:border-0 hover:bg-indigo-50 hover:text-indigo-600 transition flex justify-between items-center group bg-white">
+                   <span className="truncate">{p.name.replace('.json','')}</span>
                    <Download size={14} className="opacity-0 group-hover:opacity-100"/>
                  </button>
                ))}
+               {projectsList.length===0 && <div className="p-4 text-center text-xs text-slate-400">データなし</div>}
              </div>
-             
-             <p className="text-xs text-slate-400 mb-2">またはIDを直接入力:</p>
              <div className="flex gap-2">
-               <input id="manualId" placeholder="IDを入力..." className="flex-1 border p-2 rounded-lg text-sm outline-none focus:border-indigo-500"/>
-               <button onClick={() => loadProject(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold hover:bg-slate-700">読込</button>
+               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm outline-none focus:border-indigo-500"/>
+               <button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
              </div>
           </div>
         </div>
