@@ -1,221 +1,197 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Stage, Layer, Rect, Text, Group, Line, Image as KonvaImage, Transformer } from 'react-konva';
+import { Stage, Layer, Group, Image as KonvaImage, Transformer, Line, Rect } from 'react-konva';
 import useImage from 'use-image';
 import { v4 as uuidv4 } from 'uuid';
-import PptxGenJS from "pptxgenjs";
-import * as XLSX from "xlsx";
-import jsPDF from "jspdf";
 import { 
-  Save, Download, Settings, RefreshCw, Type, Trash2, Layout, 
-  Music, Volume2, Video, Cpu, Lamp, Users, FileText, Share2, Castle
+  Save, Download, Trash2, Layers, MoveUp, MoveDown, 
+  ChevronRight, RefreshCw, Layout, Search 
 } from 'lucide-react';
 
-// --- カテゴリとアイコンのマッピング ---
+// --- カテゴリ定義 ---
 const CATEGORIES = [
-  { name: "楽器", icon: <Music size={16}/> },
-  { name: "人間・譜面台・椅子", icon: <Users size={16}/> },
-  { name: "舞台", icon: <Castle size={16}/> },
-  { name: "音響", icon: <Volume2 size={16}/> },
-  { name: "音響結線図", icon: <Share2 size={16}/> },
-  { name: "照明", icon: <Lamp size={16}/> },
-  { name: "映像", icon: <Video size={16}/> },
-  { name: "コンピューター", icon: <Cpu size={16}/> },
-  { name: "記事", icon: <FileText size={16}/> },
+  "楽器", "人間・譜面台・椅子", "舞台", "音響", 
+  "音響結線図", "照明", "映像", "コンピューター", "記事"
 ];
 
-const SvgItem = ({ id, type, folder, x, y, rotation, isSelected, onSelect, onChange }) => {
-  const [image] = useImage(`/svg/${folder}/${type}.svg`);
+// --- SVGアイテムコンポーネント ---
+const SvgElement = ({ data, isSelected, onSelect, onChange }) => {
+  const [img] = useImage(`/svg/${data.folder}/${data.type}.svg`);
   const shapeRef = useRef();
   const trRef = useRef();
 
   useEffect(() => {
-    if (isSelected && trRef.current) {
+    if (isSelected) {
       trRef.current.nodes([shapeRef.current]);
       trRef.current.getLayer().batchDraw();
     }
   }, [isSelected]);
 
   return (
-    <React.Fragment>
+    <>
       <Group
-        id={id} x={x} y={y} rotation={rotation}
-        ref={shapeRef} draggable onClick={onSelect}
-        onDragEnd={(e) => onChange({ x: e.target.x(), y: e.target.y() })}
+        id={data.id}
+        x={data.x} y={data.y}
+        rotation={data.rotation}
+        ref={shapeRef}
+        draggable
+        onClick={onSelect}
+        onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
         onTransformEnd={() => {
           const node = shapeRef.current;
-          onChange({ x: node.x(), y: node.y(), rotation: node.rotation() });
+          onChange({ ...data, x: node.x(), y: node.y(), rotation: node.rotation() });
         }}
       >
-        {image ? (
-          <KonvaImage image={image} width={40} height={40} offsetX={20} offsetY={20} />
+        {img ? (
+          <KonvaImage image={img} width={40} height={40} offsetX={20} offsetY={20} />
         ) : (
-          <Rect width={30} height={30} fill="#E5E7EB" stroke="#9CA3AF" offsetX={15} offsetY={15} cornerRadius={4} />
+          <Rect width={30} height={30} fill="#E2E8F0" offsetX={15} offsetY={15} cornerRadius={4} />
         )}
       </Group>
-      {isSelected && <Transformer ref={trRef} boundBoxFunc={(oldBox, newBox) => (newBox.width < 5 ? oldBox : newBox)} />}
-    </React.Fragment>
+      {isSelected && <Transformer ref={trRef} rotateEnabled={true} />}
+    </>
   );
 };
 
 export default function App() {
   const [elements, setElements] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-  const [projectName, setProjectName] = useState("公演配置図");
+  const [projects, setProjects] = useState([]);
+  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
+  const [projectName, setProjectName] = useState("名称未設定の配置図");
   const stageRef = useRef(null);
 
-  // --- 万能書き出し機能 (修正版) ---
-  const handleExport = async (format) => {
-    const stage = stageRef.current;
-    const dateStr = new Date().toISOString().slice(0,10);
-    const fileName = `${projectName}_${dateStr}`;
-
-    setSelectedId(null); // 書き出し前に選択枠を消す
-    
-    setTimeout(async () => {
-      if (format === 'JPG') {
-        const uri = stage.toDataURL({ pixelRatio: 3, mimeType: 'image/jpeg' });
-        const link = document.createElement('a');
-        link.download = `${fileName}.jpg`; link.href = uri; link.click();
-      } 
-      else if (format === 'PDF') {
-        const doc = new jsPDF('l', 'px', [1189, 841]);
-        const uri = stage.toDataURL({ pixelRatio: 2 });
-        doc.addImage(uri, 'PNG', 0, 0, 1189, 841);
-        doc.save(`${fileName}.pdf`);
-      } 
-      else if (format === 'PPTX') {
-        const pptx = new PptxGenJS();
-        const slide = pptx.addSlide();
-        const uri = stage.toDataURL({ pixelRatio: 2 });
-        slide.addText(projectName, { x: 0.5, y: 0.2, fontSize: 18 });
-        slide.addImage({ data: uri, x: 0.5, y: 0.8, w: 9, h: 5 });
-        pptx.writeFile({ fileName: `${fileName}.pptx` });
-      } 
-      else if (format === 'EXCEL') {
-        const counts = elements.reduce((acc, el) => {
-          const key = `${el.folder}/${el.type}`;
-          acc[key] = (acc[key] || 0) + 1;
-          return acc;
-        }, {});
-        const ws = XLSX.utils.json_to_sheet(Object.entries(counts).map(([k, v]) => ({ "項目": k, "数": v })));
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Equipment");
-        XLSX.writeFile(wb, `${fileName}_備品表.xlsx`);
-      }
-    }, 50);
+  // プロジェクト一覧読み込み
+  const fetchList = async () => {
+    const res = await fetch('/api/list');
+    if (res.ok) setProjects(await res.json());
   };
 
-  // GitHub保存 (サーバー経由)
-  const saveToGitHub = async () => {
+  useEffect(() => { fetchList(); }, []);
+
+  // 重ね順の操作
+  const moveZIndex = (direction) => {
+    if (!selectedId) return;
+    const index = elements.findIndex(el => el.id === selectedId);
+    const newElements = [...elements];
+    if (direction === 'up' && index < elements.length - 1) {
+      [newElements[index], newElements[index + 1]] = [newElements[index + 1], newElements[index]];
+    } else if (direction === 'down' && index > 0) {
+      [newElements[index], newElements[index - 1]] = [newElements[index - 1], newElements[index]];
+    }
+    setElements(newElements);
+  };
+
+  // 保存処理
+  const handleSave = async () => {
     const res = await fetch('/api/save', {
       method: 'POST',
-      body: JSON.stringify({ id: uuidv4().slice(0,8), name: projectName, elements })
+      body: JSON.stringify({ id: currentId, name: projectName, elements })
     });
-    if (res.ok) alert("GitHubに保存しました！");
-  };
-
-  // プリセット配置 (オーケストラ基本形)
-  const applyPreset = () => {
-    const orch = [];
-    const center = { x: 594, y: 750 };
-    // 椅子を12脚、おわん型に配置する例
-    for(let i=0; i<12; i++) {
-      const angle = (200 + (140 / 11) * i) * (Math.PI / 180);
-      orch.push({
-        id: uuidv4(), folder: "人間・譜面台・椅子", type: "椅子",
-        x: center.x + 350 * Math.cos(angle), y: center.y + 350 * Math.sin(angle),
-        rotation: (angle * 180 / Math.PI) + 90
-      });
+    if (res.ok) {
+      alert("保存完了しました。");
+      fetchList();
     }
-    setElements([...elements, ...orch]);
   };
 
   return (
-    <div className="flex h-screen bg-slate-100 font-sans text-slate-900 overflow-hidden">
-      {/* ツールバー */}
-      <aside className="w-80 bg-white border-r border-slate-200 flex flex-col shadow-lg z-20">
-        <div className="p-6 border-b flex items-center gap-3">
-          <div className="bg-indigo-600 p-2 rounded-lg text-white"><Layout size={20}/></div>
+    <div className="flex h-screen bg-[#F8FAFC] text-[#1E293B] font-sans overflow-hidden">
+      {/* 左サイドバー: 楽器・備品リスト */}
+      <aside className="w-80 bg-white border-r border-slate-200 flex flex-col shadow-sm">
+        <div className="p-6 border-b flex items-center gap-3 bg-white">
+          <div className="bg-indigo-600 p-2 rounded-lg text-white shadow-lg shadow-indigo-100"><Layout size={20}/></div>
           <h1 className="font-black text-xl tracking-tight">StageMaster</h1>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
           {CATEGORIES.map(cat => (
-            <div key={cat.name} className="space-y-2">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2 px-1">
-                {cat.icon} {cat.name}
-              </label>
-              <div className="grid grid-cols-3 gap-1">
-                {/* フォルダ内のファイル名はここでは仮に3つずつ表示 */}
-                {[1, 2, 3].map(i => (
+            <details key={cat} className="group" open={cat === "楽器"}>
+              <summary className="flex items-center justify-between cursor-pointer list-none p-2 hover:bg-slate-50 rounded-lg transition">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">{cat}</span>
+                <ChevronRight size={14} className="group-open:rotate-90 transition-transform text-slate-400" />
+              </summary>
+              <div className="grid grid-cols-4 gap-2 mt-2 px-1">
+                {/* SVGの一覧。実際には各フォルダ内のリストをここに展開します。
+                  例として、椅子、譜面台、楽器アイコンなどをループで表示。
+                */}
+                {["item1", "item2", "item3", "item4"].map(type => (
                   <button 
-                    key={i}
-                    onClick={() => setElements([...elements, { id: uuidv4(), folder: cat.name, type: `item${i}`, x: 500, y: 400, rotation: 0 }])}
-                    className="aspect-square bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center hover:bg-indigo-50 hover:border-indigo-200 transition-all active:scale-95 group"
+                    key={type}
+                    onClick={() => setElements([...elements, { id: uuidv4(), folder: cat, type, x: 500, y: 400, rotation: 0 }])}
+                    className="aspect-square bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center hover:bg-indigo-50 hover:border-indigo-200 transition-all active:scale-90"
                   >
-                    <img src={`/svg/${cat.name}/item${i}.svg`} className="w-8 h-8 opacity-60 group-hover:opacity-100" onError={e => e.target.src="https://www.svgrepo.com/show/509121/image.svg"} />
+                    <img src={`/svg/${cat}/${type}.svg`} className="w-8 h-8 opacity-70" onError={e => e.target.style.display='none'} />
                   </button>
                 ))}
               </div>
-            </div>
+            </details>
           ))}
+        </div>
+
+        {/* 保存済みリスト */}
+        <div className="p-4 border-t bg-slate-50 h-48 overflow-y-auto text-xs">
+          <div className="flex justify-between items-center mb-2 font-bold text-slate-400 uppercase tracking-tighter">
+            <span>Saved Projects</span>
+            <button onClick={fetchList}><RefreshCw size={12}/></button>
+          </div>
+          <div className="space-y-1">
+            {projects.map(p => (
+              <button key={p.name} className="w-full text-left p-2 hover:bg-white rounded border border-transparent hover:border-slate-200 truncate transition">
+                {p.name.replace('.json', '')}
+              </button>
+            ))}
+          </div>
         </div>
       </aside>
 
-      {/* メイン画面 */}
+      {/* メインキャンバス */}
       <main className="flex-1 flex flex-col relative">
         <header className="h-16 bg-white/80 backdrop-blur-md border-b border-slate-200 px-6 flex items-center justify-between z-10">
-          <input 
-            value={projectName} onChange={e => setProjectName(e.target.value)}
-            className="text-lg font-bold bg-transparent border-b-2 border-transparent focus:border-indigo-500 outline-none w-64 px-2"
-          />
-          <div className="flex items-center gap-2">
-            <button onClick={applyPreset} className="px-3 py-1.5 text-xs font-bold bg-slate-100 rounded-md hover:bg-slate-200 transition">オケ編成(自動)</button>
-            <div className="h-4 w-px bg-slate-300 mx-2"></div>
-            <button onClick={() => handleExport('JPG')} className="btn-exp">JPG</button>
-            <button onClick={() => handleExport('PDF')} className="btn-exp">PDF</button>
-            <button onClick={() => handleExport('PPTX')} className="btn-exp">PPTX</button>
-            <button onClick={() => handleExport('EXCEL')} className="btn-exp text-green-600 font-bold">集計Excel</button>
-            <button onClick={saveToGitHub} className="ml-4 bg-indigo-600 text-white px-6 py-2 rounded-full text-sm font-bold shadow-md shadow-indigo-100 hover:bg-indigo-700 transition">保存</button>
+          <div className="flex items-center gap-4">
+            <input 
+              value={projectName} onChange={e => setProjectName(e.target.value)}
+              className="text-lg font-bold bg-transparent border-b-2 border-transparent focus:border-indigo-500 outline-none w-64 px-1"
+            />
+            <span className="text-[10px] bg-slate-100 px-2 py-1 rounded text-slate-400">ID: {currentId}</span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {selectedId && (
+              <div className="flex items-center bg-slate-100 rounded-lg p-1 gap-1 mr-4">
+                <button onClick={() => moveZIndex('up')} className="p-1.5 hover:bg-white rounded transition" title="前面へ"><MoveUp size={16}/></button>
+                <button onClick={() => moveZIndex('down')} className="p-1.5 hover:bg-white rounded transition" title="背面へ"><MoveDown size={16}/></button>
+                <div className="w-px h-4 bg-slate-300 mx-1"></div>
+                <button onClick={() => setElements(elements.filter(e => e.id !== selectedId))} className="p-1.5 hover:bg-red-50 text-red-500 rounded transition"><Trash2 size={16}/></button>
+              </div>
+            )}
+            <button onClick={handleSave} className="bg-indigo-600 text-white px-6 py-2 rounded-full text-sm font-bold shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition active:scale-95 flex items-center gap-2">
+              <Save size={16}/> 保存
+            </button>
           </div>
         </header>
 
-        <div className="flex-1 p-10 bg-slate-100 flex justify-center items-center overflow-auto">
+        <div className="flex-1 p-10 bg-[#F1F5F9] flex justify-center items-center overflow-auto custom-scrollbar">
           <div className="bg-white shadow-2xl border border-slate-200 rounded-sm">
             <Stage 
               width={1189} height={841} ref={stageRef}
               onMouseDown={(e) => e.target === e.target.getStage() && setSelectedId(null)}
             >
               <Layer>
-                {/* 1818mmグリッド */}
-                {[...Array(20)].map((_, i) => <Line key={i} points={[i*90, 0, i*90, 841]} stroke="#F1F5F9" strokeWidth={1} />)}
-                {[...Array(15)].map((_, i) => <Line key={i} points={[0, i*90, 1189, i*90]} stroke="#F1F5F9" strokeWidth={1} />)}
+                {/* 背景グリッド */}
+                {[...Array(30)].map((_, i) => <Line key={i} points={[i*50, 0, i*50, 841]} stroke="#F1F5F9" strokeWidth={1} />)}
+                {[...Array(20)].map((_, i) => <Line key={i} points={[0, i*50, 1189, i*50]} stroke="#F1F5F9" strokeWidth={1} />)}
                 
                 {elements.map((el) => (
-                  <SvgItem
-                    key={el.id} {...el} isSelected={el.id === selectedId}
+                  <SvgElement
+                    key={el.id} data={el} isSelected={el.id === selectedId}
                     onSelect={() => setSelectedId(el.id)}
-                    onChange={(newAttrs) => setElements(elements.map(item => item.id === el.id ? { ...item, ...newAttrs } : item))}
+                    onChange={(newData) => setElements(elements.map(item => item.id === el.id ? newData : item))}
                   />
                 ))}
               </Layer>
             </Stage>
           </div>
         </div>
-
-        {selectedId && (
-          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 bg-white px-6 py-3 rounded-full shadow-2xl border border-slate-200 flex items-center gap-4 animate-in fade-in slide-in-from-bottom-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Selected Item</span>
-            <button onClick={() => setElements(elements.filter(e => e.id !== selectedId))} className="text-red-500 hover:bg-red-50 p-2 rounded-full transition"><Trash2 size={18}/></button>
-          </div>
-        )}
       </main>
-
-      <style>{`
-        .btn-exp { @apply px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 rounded-md transition; }
-        .custom-scrollbar::-webkit-scrollbar { width: 5px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #E2E8F0; border-radius: 10px; }
-      `}</style>
     </div>
   );
 }
