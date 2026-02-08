@@ -83,9 +83,13 @@ npm run build
 
 ### 2. ビルド設定
 
+Cloudflare Pagesダッシュボードで以下を設定:
+
+- **Framework preset**: None (または Vite)
 - **Build command**: `npm run build`
 - **Build output directory**: `dist`
 - **Root directory**: `/` (デフォルト)
+- **Environment variables**: 以下で設定（Production & Previewの両方）
 
 ### 3. 環境変数を設定
 

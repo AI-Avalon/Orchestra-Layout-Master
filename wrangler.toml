@@ -1,14 +1,12 @@
 name = "orchestra-layout-master"
 compatibility_date = "2024-01-01"
 
-# Cloudflare Pages設定
-pages_build_output_dir = "dist"
+# Cloudflare Pages Functions 設定
+# ビルド設定はCloudflare Pagesダッシュボードで行います:
+# - Build command: npm run build
+# - Build output directory: dist
 
-# ビルド設定
-[build]
-command = "npm run build"
-
-# 環境変数（本番環境ではCloudflare Pagesダッシュボードで設定）
-# GH_TOKEN, GH_OWNER, GH_REPO
-
-# ローカル開発用の環境変数は .dev.vars ファイルで設定
+# 環境変数は Cloudflare Pages ダッシュボードで設定してください:
+# - GH_TOKEN (GitHub Personal Access Token)
+# - GH_OWNER (GitHubユーザー名)
+# - GH_REPO (データ保存用リポジトリ名)
