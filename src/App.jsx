@@ -10,13 +10,13 @@ import {
   Download, FileText, Image as ImageIcon, Type, Search, 
   Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
-  MousePointer2, CheckSquare, Link, List, Eye, EyeOff, AlertTriangle
+  MousePointer2, CheckSquare, Link, List, Eye, EyeOff, AlertTriangle,
+  AlignStartVertical, AlignCenterHorizontal, RotateCw
 } from 'lucide-react';
 
-// --- 1. SVG画像の自動読み込み ---
+// --- 1. SVG画像の自動読み込み & 解析 ---
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 
-// パス解析 & 構造化
 const parseSvgStructure = () => {
   const structure = {};
   const flatList = [];
@@ -27,7 +27,7 @@ const parseSvgStructure = () => {
     const folderName = parts.pop();
     const src = svgModules[path];
 
-    // 構造化データ (サイドバー用)
+    // 階層データ (サイドバー用)
     if (!structure[folderName]) structure[folderName] = [];
     structure[folderName].push({ name: decodeURIComponent(fileName), src });
 
@@ -94,16 +94,16 @@ export default function App() {
   const [bgImage, setBgImage] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
-  const [selectionBox, setSelectionBox] = useState(null); // 範囲選択用
+  const [selectionBox, setSelectionBox] = useState(null);
   
-  const [currentId, setCurrentId] = useState(uuidv4()); // 初期ID (UUID v4)
+  const [currentId, setCurrentId] = useState(uuidv4());
   const [projectName, setProjectName] = useState("無題のプロジェクト");
   const [errorMsg, setErrorMsg] = useState(null);
   
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [showCounter, setShowCounter] = useState(false); // カウンター表示切替
+  const [showCounter, setShowCounter] = useState(false);
   
   const [projectsList, setProjectsList] = useState([]);
   const [copied, setCopied] = useState(false);
@@ -179,33 +179,51 @@ export default function App() {
     }
   };
 
-  // --- ★スマートアセット検索 (プリセット用・ファイル名優先度付き) ---
+  // --- ★復元: 整列・回転機能 ---
+  const alignSelected = (type) => {
+    if (selectedIds.length < 2) return;
+    const targets = elements.filter(el => selectedIds.includes(el.id));
+    
+    if (type === 'top') {
+      const minY = Math.min(...targets.map(el => el.y));
+      setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, y: minY } : el));
+    } else if (type === 'distributeX') {
+      // 左から右へソート
+      const sorted = [...targets].sort((a, b) => a.x - b.x);
+      const minX = sorted[0].x;
+      const maxX = sorted[sorted.length - 1].x;
+      const gap = (maxX - minX) / (sorted.length - 1);
+      
+      const newMap = new Map();
+      sorted.forEach((el, i) => newMap.set(el.id, minX + gap * i));
+      
+      setElements(prev => prev.map(el => newMap.has(el.id) ? { ...el, x: newMap.get(el.id) } : el));
+    }
+  };
+
+  const rotateSelected = () => {
+    setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, rotation: (el.rotation || 0) + 45 } : el));
+  };
+
+  // --- スマートアセット検索 (プリセット用) ---
   const findBestAsset = (keywords) => {
-    // 1. 完全一致に近いものを探す (例: "椅子A上" > "椅子")
-    // 上からの視点("上")が含まれるファイルを優先
     let candidates = allAssets.filter(asset => 
       keywords.some(k => asset.name.includes(k))
     );
-    
     // "上" (Top view) を含むものを優先
     const topView = candidates.find(c => c.name.includes('上'));
     if (topView) return topView.src;
-
-    // "A" (Type A) を含むものを次点
-    const typeA = candidates.find(c => c.name.includes('A'));
-    if (typeA) return typeA.src;
-
     // なければ最初の候補
     return candidates.length > 0 ? candidates[0].src : null;
   };
 
-  // --- プリセット: 弦楽四重奏 (修正版) ---
+  // --- プリセット: 弦楽四重奏 ---
   const applySmartQuartet = () => {
     const centerX = 595, centerY = 600;
     
     // リスト内のファイル名に合わせて検索
-    const chairSrc = findBestAsset(['椅子A上', '椅子']);
-    const standSrc = findBestAsset(['譜面台A', '譜面台']);
+    const chairSrc = findBestAsset(['椅子A上', '椅子', 'chair']);
+    const standSrc = findBestAsset(['譜面台A', '譜面台', 'stand']);
 
     if (!chairSrc) {
       if(!confirm("「椅子」の画像が見つかりません。続行しますか？")) return;
@@ -216,7 +234,6 @@ export default function App() {
     angles.forEach(deg => {
       const rad = deg * (Math.PI / 180);
       const rot = deg + 90;
-      
       // 椅子
       newEls.push({ 
         id: uuidv4(), type: 'image', name: '椅子', src: chairSrc, 
@@ -243,7 +260,7 @@ export default function App() {
   };
 
   const saveToServer = async () => {
-    if(!currentId) return alert("IDエラー");
+    if(!currentId) return alert("IDを入力してください");
     try {
       const res = await fetch('/api/save', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -273,14 +290,12 @@ export default function App() {
     } catch (e) { alert("エラー"); }
   };
 
-  // --- 共有リンク ---
   const handleShare = () => {
     const url = `${window.location.origin}${window.location.pathname}?id=${currentId}`;
     navigator.clipboard.writeText(url);
     alert(`共有リンクをコピーしました！\n${url}`);
   };
 
-  // --- 集計 ---
   const getItemCounts = () => {
     return elements.reduce((acc, el) => {
       const key = el.name || (el.type === 'text' ? 'テキスト' : '不明');
@@ -303,7 +318,7 @@ export default function App() {
         const slide = pptx.addSlide();
         const pxToInch = 0.010416;
         slide.addText(projectName, { x:0.2, y:0.2, fontSize:18 });
-        // A4白背景を追加 (重要)
+        // 白背景 (A4)
         slide.addShape(pptx.ShapeType.rect, { x:0, y:0, w:11.69, h:8.27, fill:'FFFFFF' });
 
         elements.forEach(el => {
@@ -429,15 +444,22 @@ export default function App() {
       {/* メインエリア */}
       <main className="flex-1 flex flex-col relative h-full">
         <header className="h-14 bg-white/90 backdrop-blur-md border-b px-4 flex items-center justify-between z-10 shrink-0">
-          <div className="flex items-center gap-2 overflow-hidden">
-             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-32 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs">
+          <div className="flex items-center gap-2 overflow-hidden flex-1">
+             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-24 md:w-48 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
+             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs shrink-0 max-w-[200px]">
                <span className="font-mono text-slate-500 hidden md:inline">ID:</span>
-               <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-16 md:w-20 outline-none cursor-default" />
+               <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none cursor-default truncate" />
              </div>
-             <button onClick={handleShare} className="p-1.5 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100" title="共有URLをコピー"><Link size={14}/></button>
+             <button onClick={handleShare} className="p-1.5 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 shrink-0" title="共有URLをコピー"><Link size={14}/></button>
           </div>
-          <div className="flex items-center gap-1 md:gap-3">
+          <div className="flex items-center gap-1 md:gap-3 shrink-0">
+             {selectedIds.length > 0 && (
+               <div className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-lg mr-2 animate-in fade-in">
+                 <button onClick={()=>alignSelected('top')} className="p-1.5 hover:bg-white rounded" title="上揃え"><AlignStartVertical size={16}/></button>
+                 <button onClick={()=>alignSelected('distributeX')} className="p-1.5 hover:bg-white rounded" title="等間隔"><AlignCenterHorizontal size={16}/></button>
+                 <button onClick={rotateSelected} className="p-1.5 hover:bg-white rounded" title="回転"><RotateCw size={16}/></button>
+               </div>
+             )}
              <button onClick={()=>setShowCounter(!showCounter)} className={`btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={16}/></button>
              <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={16}/> <span className="hidden md:inline">読込</span></button>
              <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={16}/> <span className="hidden md:inline">出力</span></button>
@@ -445,11 +467,11 @@ export default function App() {
           </div>
         </header>
 
-        {/* 備品カウンター (表示/非表示切り替え) */}
+        {/* 備品カウンター */}
         {showCounter && (
           <div className="absolute top-16 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in fade-in zoom-in-95">
             <div className="flex justify-between items-center mb-2">
-              <h3 className="font-bold text-sm flex items-center gap-2 text-slate-600"><List size={14}/> 備品リスト</h3>
+              <h3 className="font-bold text-sm flex items-center gap-2 text-slate-600"><List size={14}/> 備品集計</h3>
               <button onClick={()=>setShowCounter(false)}><X size={14}/></button>
             </div>
             <div className="space-y-1">
@@ -505,6 +527,7 @@ export default function App() {
                <button onClick={()=>moveSelection(0, -10)} className="dpad-btn"><ArrowUp size={20}/></button>
                <div className="flex gap-2">
                  <button onClick={()=>moveSelection(-10, 0)} className="dpad-btn"><ArrowLeft size={20}/></button>
+                 <button onClick={rotateSelected} className="dpad-btn bg-indigo-50 text-indigo-600"><RotateCw size={20}/></button>
                  <button onClick={()=>moveSelection(10, 0)} className="dpad-btn"><ArrowRight size={20}/></button>
                </div>
                <button onClick={()=>moveSelection(0, 10)} className="dpad-btn"><ArrowDown size={20}/></button>
@@ -515,29 +538,17 @@ export default function App() {
 
       {/* スマホボトムナビ */}
       <div className="md:hidden h-16 bg-white border-t flex items-center justify-around px-2 z-50 pb-safe shadow-lg">
-        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600">
-          <Plus size={24}/><span className="text-[10px] font-bold">追加</span>
-        </button>
-        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) {setSelectedIds([]);}}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>
-          {multiSelectMode ? <CheckSquare size={24}/> : <MousePointer2 size={24}/>}
-          <span className="text-[10px] font-bold">選択</span>
-        </button>
-        <button onClick={() => {if(selectedIds.length) moveZ('up');}} className={`nav-btn ${selectedIds.length ? 'text-slate-600':'text-slate-300'}`}>
-          <Layers size={24}/><span className="text-[10px] font-bold">前面</span>
-        </button>
-        <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}>
-          <Trash2 size={24}/><span className="text-[10px] font-bold">削除</span>
-        </button>
+        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600"><Plus size={24}/><span className="text-[10px] font-bold">追加</span></button>
+        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) {setSelectedIds([]);}}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>{multiSelectMode ? <CheckSquare size={24}/> : <MousePointer2 size={24}/>}<span className="text-[10px] font-bold">選択</span></button>
+        <button onClick={() => {if(selectedIds.length) moveZ('up');}} className={`nav-btn ${selectedIds.length ? 'text-slate-600':'text-slate-300'}`}><Layers size={24}/><span className="text-[10px] font-bold">前面</span></button>
+        <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}><Trash2 size={24}/><span className="text-[10px] font-bold">削除</span></button>
       </div>
 
       {/* モバイルメニュー */}
       {showMobileMenu && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-sm md:hidden" onClick={(e) => e.target === e.currentTarget && setShowMobileMenu(false)}>
           <div className="bg-white rounded-t-3xl h-[60vh] flex flex-col animate-in slide-in-from-bottom">
-            <div className="p-4 border-b flex justify-between items-center">
-              <h2 className="font-bold text-lg text-slate-700">アイテム追加</h2>
-              <button onClick={()=>setShowMobileMenu(false)} className="p-2 bg-slate-100 rounded-full"><X size={20}/></button>
-            </div>
+            <div className="p-4 border-b flex justify-between items-center"><h2 className="font-bold text-lg text-slate-700">アイテム追加</h2><button onClick={()=>setShowMobileMenu(false)} className="p-2 bg-slate-100 rounded-full"><X size={20}/></button></div>
             <div className="flex-1 overflow-y-auto p-4 custom-scrollbar"><AssetListContent /></div>
           </div>
         </div>
@@ -569,7 +580,7 @@ export default function App() {
                {projectsList.length===0 && <p className="p-4 text-center text-xs text-slate-400">履歴なし</p>}
              </div>
              <div className="flex gap-2">
-               <input id="manualId" placeholder="ID入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
+               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
              </div>
           </div>
         </div>
