@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Stage, Layer, Group, Image as KonvaImage, Text as KonvaText, Transformer, Line, Rect } from 'react-konva';
 import useImage from 'use-image';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,29 +10,38 @@ import {
   Download, FileText, Image as ImageIcon, Type, Search, 
   Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
-  MousePointer2, CheckSquare, Settings2, MoreHorizontal
+  MousePointer2, CheckSquare, Link, AlertTriangle
 } from 'lucide-react';
 
 // --- 1. SVG画像の自動読み込み ---
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
+
+// パス解析 & 構造化
 const parseSvgStructure = () => {
-  const structure = {};
+  const structure = {}; // フォルダ構造用
+  const flatList = [];  // 検索用フラットリスト
+
   Object.keys(svgModules).forEach((path) => {
     const parts = path.split('/');
     const fileName = parts.pop().replace('.svg', '');
     const folderName = parts.pop();
+    const src = svgModules[path];
+
+    // 構造化データ
     if (!structure[folderName]) structure[folderName] = [];
-    structure[folderName].push({ name: decodeURIComponent(fileName), src: svgModules[path] });
+    structure[folderName].push({ name: decodeURIComponent(fileName), src });
+
+    // 検索用データ
+    flatList.push({ name: decodeURIComponent(fileName), folder: folderName, src });
   });
-  return structure;
+  return { structure, flatList };
 };
 
-// --- 2. アイテムコンポーネント (画像 & テキスト) ---
+// --- 2. アイテムコンポーネント ---
 const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
-  // アスペクト比維持のリサイズ計算
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
     const maxSize = 80;
@@ -52,7 +61,9 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
     <Group
       id={data.id} x={data.x} y={data.y} rotation={data.rotation}
       scaleX={data.scaleX || 1} scaleY={data.scaleY || 1}
-      ref={shapeRef} draggable onClick={onSelect} onTap={onSelect}
+      ref={shapeRef} draggable 
+      onClick={(e) => { e.cancelBubble = true; onSelect(e); }} // バブリング防止
+      onTap={(e) => { e.cancelBubble = true; onSelect(e); }}
       onDblClick={handleDblClick} onDblTap={handleDblClick}
       onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
       onTransformEnd={() => {
@@ -73,29 +84,41 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
 };
 
 export default function App() {
-  // --- State管理 ---
+  // --- State ---
   const [elements, setElements] = useState([]);
   const [bgImage, setBgImage] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectionBox, setSelectionBox] = useState(null); // 範囲選択用 {x1, y1, x2, y2}
   
   const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
   const [projectName, setProjectName] = useState("無題のプロジェクト");
+  const [errorMsg, setErrorMsg] = useState(null);
   
-  // UI状態
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
-  const [showMobileMenu, setShowMobileMenu] = useState(false); // モバイル用アセットメニュー
-  
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [projectsList, setProjectsList] = useState([]);
   const [copied, setCopied] = useState(false);
   const [clipboard, setClipboard] = useState([]);
 
-  const assets = useMemo(() => parseSvgStructure(), []);
+  // アセット解析結果
+  const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
   const stageRef = useRef(null);
   const transformerRef = useRef(null);
 
-  // --- Transformer (選択枠) の制御 ---
+  // --- 初期化: URLパラメータからの読込 ---
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlId = params.get('id');
+    if (urlId) {
+      loadFromServer(urlId);
+    } else {
+      fetchProjectList();
+    }
+  }, []);
+
+  // --- Transformer制御 ---
   useEffect(() => {
     if (transformerRef.current && stageRef.current) {
       const nodes = selectedIds.map(id => stageRef.current.findOne('#' + id)).filter(n => n);
@@ -104,7 +127,51 @@ export default function App() {
     }
   }, [selectedIds, elements]);
 
-  // --- 選択ロジック (単一/複数) ---
+  // --- 範囲選択ロジック ---
+  const handleStageMouseDown = (e) => {
+    if (e.target !== e.target.getStage()) return; // アイテムクリック時は無視
+    
+    // 何もないところをクリックしたら選択解除（複数選択モードでなければ）
+    if (!multiSelectMode) setSelectedIds([]);
+    
+    // 範囲選択開始
+    const pos = e.target.getStage().getPointerPosition();
+    setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
+  };
+
+  const handleStageMouseMove = (e) => {
+    if (!selectionBox) return;
+    const pos = e.target.getStage().getPointerPosition();
+    setSelectionBox({ ...selectionBox, x2: pos.x, y2: pos.y });
+  };
+
+  const handleStageMouseUp = () => {
+    if (!selectionBox) return;
+    
+    // 範囲内のアイテムを特定
+    const x = Math.min(selectionBox.x1, selectionBox.x2);
+    const y = Math.min(selectionBox.y1, selectionBox.y2);
+    const w = Math.abs(selectionBox.x2 - selectionBox.x1);
+    const h = Math.abs(selectionBox.y2 - selectionBox.y1);
+
+    // 小さすぎるドラッグは無視（ただのクリック）
+    if (w > 5 && h > 5) {
+      const newSelected = elements.filter(el => 
+        el.x >= x && el.x <= x + w && el.y >= y && el.y <= y + h
+      ).map(el => el.id);
+      
+      if (multiSelectMode) {
+        // 重複を除いて追加
+        const unique = Array.from(new Set([...selectedIds, ...newSelected]));
+        setSelectedIds(unique);
+      } else {
+        setSelectedIds(newSelected);
+      }
+    }
+    setSelectionBox(null);
+  };
+
+  // --- 選択操作 ---
   const handleSelect = (id) => {
     if (multiSelectMode) {
       if (selectedIds.includes(id)) setSelectedIds(selectedIds.filter(sid => sid !== id));
@@ -113,23 +180,53 @@ export default function App() {
       setSelectedIds([id]);
     }
   };
-  const clearSelection = () => setSelectedIds([]);
 
-  // --- 移動ロジック (十字キー用) ---
-  const moveSelection = (dx, dy) => {
-    setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
+  // --- スマートプリセット (弦楽四重奏) ---
+  const applySmartQuartet = () => {
+    const centerX = 595, centerY = 600; // A4の中心付近
+    
+    // アセットリストから「椅子」「譜面台」っぽい画像を探す
+    const findAsset = (keyword) => allAssets.find(a => a.name.includes(keyword) || a.folder.includes(keyword));
+    
+    const chairAsset = findAsset("椅子") || findAsset("chair");
+    const standAsset = findAsset("譜面台") || findAsset("stand");
+
+    if (!chairAsset) {
+      alert("「椅子」という名前のSVGが見つかりません。自動配置できません。");
+      return;
+    }
+
+    const newEls = [];
+    const angles = [210, 240, 300, 330]; 
+    angles.forEach(deg => {
+      const rad = deg * (Math.PI / 180);
+      const rot = deg + 90;
+      
+      // 椅子
+      newEls.push({ 
+        id: uuidv4(), type: 'image', name: '椅子', src: chairAsset.src, 
+        x: centerX + 150 * Math.cos(rad), y: centerY + 150 * Math.sin(rad), rotation: rot 
+      });
+      // 譜面台（あれば）
+      if (standAsset) {
+        newEls.push({ 
+          id: uuidv4(), type: 'image', name: '譜面台', src: standAsset.src, 
+          x: centerX + 100 * Math.cos(rad), y: centerY + 100 * Math.sin(rad), rotation: rot 
+        });
+      }
+    });
+    setElements([...elements, ...newEls]);
+    setShowMobileMenu(false);
   };
 
-  // --- API連携: リスト取得 ---
+  // --- API連携 ---
   const fetchProjectList = async () => {
     try {
       const res = await fetch('/api/list');
       if (res.ok) setProjectsList(await res.json());
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error("Offline or Error"); }
   };
-  useEffect(() => { fetchProjectList(); }, []);
 
-  // --- 機能: 保存 ---
   const saveToServer = async () => {
     if(!currentId) return alert("IDを入力してください");
     try {
@@ -137,12 +234,19 @@ export default function App() {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ id: currentId, name: projectName, elements, bgImage })
       });
-      if (res.ok) { alert(`保存完了！\nID: ${currentId}`); fetchProjectList(); }
-      else alert("保存失敗");
-    } catch(e) { alert("通信エラー"); }
+      if (res.ok) { 
+        alert(`保存完了！\nID: ${currentId}`); 
+        // URLを更新
+        const newUrl = `${window.location.pathname}?id=${currentId}`;
+        window.history.pushState({ path: newUrl }, '', newUrl);
+        fetchProjectList();
+      } else {
+        const err = await res.json();
+        setErrorMsg(`保存エラー: ${err.error || "Unknown"}`);
+      }
+    } catch(e) { setErrorMsg("通信エラー: ネットワークを確認してください"); }
   };
 
-  // --- 機能: 読込 ---
   const loadFromServer = async (targetId) => {
     if(!targetId) return;
     try {
@@ -152,25 +256,46 @@ export default function App() {
         setCurrentId(data.id); setProjectName(data.name || "無題");
         setElements(data.elements || []); setBgImage(data.bgImage || null);
         setShowLoadModal(false);
-      } else alert("見つかりません");
-    } catch (e) { alert("エラー"); }
+        // URL更新
+        const newUrl = `${window.location.pathname}?id=${data.id}`;
+        window.history.pushState({ path: newUrl }, '', newUrl);
+      } else alert("プロジェクトが見つかりません");
+    } catch (e) { setErrorMsg("読み込みエラー"); }
   };
 
-  // --- 機能: エクスポート (完全版) ---
+  // --- 共有リンクコピー ---
+  const shareLink = () => {
+    const url = `${window.location.origin}${window.location.pathname}?id=${currentId}`;
+    navigator.clipboard.writeText(url);
+    alert("共有リンクをコピーしました！\n" + url);
+  };
+
+  // --- エクスポート (A4用紙範囲のみ) ---
   const handleExport = (type) => {
     const stage = stageRef.current;
     const fileName = `${projectName}_${currentId}`;
-    setSelectedIds([]); // キャプチャ用に選択解除
-    
+    setSelectedIds([]); // 選択枠を消す
+    setSelectionBox(null);
+
     setTimeout(() => {
+      // ステージ全体をキャプチャ (pixelRatioで高画質化)
+      const dataURL = stage.toDataURL({ 
+        pixelRatio: 3, 
+        mimeType: type === 'JPG' ? 'image/jpeg' : 'image/png',
+        quality: 1 // JPG最高画質
+      });
+
       if (type === 'PPTX') {
-        // PowerPoint (動かせる形式)
         const pptx = new PptxGenJS();
         const slide = pptx.addSlide();
-        const pxToInch = 0.010416; // 96dpi
-        slide.addText(projectName, { x:0.2, y:0.2, fontSize:18, bold:true, color:'363636' });
+        const pxToInch = 0.010416;
+        slide.addText(projectName, { x:0.2, y:0.2, fontSize:18 });
         
+        // 背景 (A4白紙)
+        slide.addShape(pptx.ShapeType.rect, { x:0, y:0, w:11.69, h:8.27, fill:'FFFFFF' });
+
         elements.forEach(el => {
+           // 要素ごとの出力ロジック
            const scaleX = el.scaleX || 1; const scaleY = el.scaleY || 1;
            let baseW = el.type === 'text' ? 100 : 80; let baseH = el.type === 'text' ? 30 : 80;
            const finalW = baseW * scaleX * pxToInch; const finalH = baseH * scaleY * pxToInch;
@@ -180,16 +305,18 @@ export default function App() {
            else slide.addText(el.text, { x: finalX, y: finalY, fontSize: 12, rotate:el.rotation||0, color:'000000' });
         });
         pptx.writeFile({ fileName: `${fileName}.pptx` });
+
       } else if (type === 'PDF') {
-        const uri = stage.toDataURL({ pixelRatio: 2 });
-        const doc = new jsPDF('l', 'px', [1189, 841]);
-        doc.addImage(uri, 'PNG', 0, 0, 1189, 841);
+        const doc = new jsPDF('l', 'px', [1189, 841]); // A4横サイズ
+        doc.addImage(dataURL, 'PNG', 0, 0, 1189, 841);
         doc.save(`${fileName}.pdf`);
+
       } else if (type === 'JPG') {
         const link = document.createElement('a');
         link.download = `${fileName}.jpg`;
-        link.href = stage.toDataURL({ pixelRatio: 3, mimeType: 'image/jpeg' });
+        link.href = dataURL;
         link.click();
+
       } else if (type === 'EXCEL') {
         const summary = elements.reduce((acc, el) => {
            const key = el.type === 'text' ? 'テキスト' : el.name || 'アイテム';
@@ -205,24 +332,17 @@ export default function App() {
     }, 100);
   };
 
-  // --- 機能: プリセット (弦楽四重奏) ---
-  const applyQuartet = () => {
-    const newEls = [];
-    const centerX = 600, centerY = 600;
-    const angles = [210, 240, 300, 330]; 
-    angles.forEach(deg => {
-      const rad = deg * (Math.PI / 180);
-      const rot = deg + 90;
-      // 椅子 (存在しない場合はRectになる安全策)
-      newEls.push({ id: uuidv4(), type: 'image', name: '椅子', src: '/src/assets/svg/人間・譜面台・椅子/椅子.svg', x: centerX + 150 * Math.cos(rad), y: centerY + 150 * Math.sin(rad), rotation: rot });
-      // 譜面台
-      newEls.push({ id: uuidv4(), type: 'image', name: '譜面台', src: '/src/assets/svg/人間・譜面台・椅子/譜面台.svg', x: centerX + 100 * Math.cos(rad), y: centerY + 100 * Math.sin(rad), rotation: rot });
-    });
-    setElements([...elements, ...newEls]);
-    setShowMobileMenu(false);
+  // --- 背景画像インポート ---
+  const handleBgImport = (e) => {
+    const file = e.target.files[0];
+    if(file){
+       const reader = new FileReader();
+       reader.onload = () => setBgImage(reader.result);
+       reader.readAsDataURL(file);
+    }
   };
 
-  // --- 機能: Z順序変更 ---
+  // --- Z順序 & 移動 ---
   const moveZ = (dir) => {
     const targetId = selectedIds[selectedIds.length - 1];
     if (!targetId) return;
@@ -234,14 +354,8 @@ export default function App() {
     setElements(newEls);
   };
 
-  // --- 機能: 背景読込 ---
-  const handleBgImport = (e) => {
-    const file = e.target.files[0];
-    if(file){
-       const reader = new FileReader();
-       reader.onload = () => setBgImage(reader.result);
-       reader.readAsDataURL(file);
-    }
+  const moveSelection = (dx, dy) => {
+    setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
   };
 
   // --- PCショートカット ---
@@ -272,21 +386,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedIds, elements, clipboard]);
 
-  // --- UI部品: アセットリスト (PC/Mobile共通) ---
+  // --- UI: アセットリスト ---
   const AssetListContent = () => (
     <div className="space-y-4 pb-20 md:pb-0">
-      {/* ツールボタン */}
       <div className="grid grid-cols-2 gap-2">
         <button onClick={() => {const t=prompt("テキスト:"); if(t) {setElements([...elements, {id:uuidv4(), type:'text', text:t, x:600, y:400}]); setShowMobileMenu(false);}}} 
           className="py-3 bg-indigo-50 text-indigo-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-100 transition">
           <Type size={16}/> 文字追加
         </button>
-        <button onClick={applyQuartet} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-200 transition">
+        <button onClick={applySmartQuartet} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-200 transition">
           <Users size={16}/> 弦楽四重奏
         </button>
       </div>
-
-      {/* SVGフォルダ一覧 */}
       {Object.entries(assets).map(([folder, items]) => (
         <details key={folder} className="group" open={false}>
           <summary className="flex items-center justify-between cursor-pointer p-3 hover:bg-slate-50 rounded-lg font-bold text-xs text-slate-500 uppercase tracking-widest transition">
@@ -305,8 +416,6 @@ export default function App() {
           </div>
         </details>
       ))}
-      
-      {/* 背景読込 */}
       <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl text-xs font-bold text-slate-500 cursor-pointer">
         <Upload size={16}/> 舞台図(下絵)読込
         <input type="file" accept="image/*" className="hidden" onChange={handleBgImport}/>
@@ -317,23 +426,25 @@ export default function App() {
   return (
     <div className="flex h-screen bg-[#F8FAFC] font-sans text-slate-800 overflow-hidden flex-col md:flex-row">
       
-      {/* --- [PC用] 左サイドバー --- */}
+      {/* PCサイドバー */}
       <aside className="hidden md:flex w-80 bg-white border-r border-slate-200 flex-col z-20 shadow-xl">
         <div className="p-5 border-b"><h1 className="font-extrabold text-xl text-indigo-600 flex items-center gap-2"><Layout size={24}/> StagePro</h1></div>
         <div className="flex-1 overflow-y-auto p-3 custom-scrollbar"><AssetListContent /></div>
       </aside>
 
-      {/* --- メインエリア --- */}
+      {/* メインエリア */}
       <main className="flex-1 flex flex-col relative h-full">
-        {/* ヘッダー */}
         <header className="h-14 bg-white/90 backdrop-blur-md border-b px-4 flex items-center justify-between z-10 shrink-0">
           <div className="flex items-center gap-2 overflow-hidden">
-             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-32 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs" onClick={() => {navigator.clipboard.writeText(currentId); setCopied(true); setTimeout(()=>setCopied(false), 2000);}}>
+             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-24 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
+             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs">
                <span className="font-mono text-slate-500 hidden md:inline">ID:</span>
                <input value={currentId} onChange={(e)=>setCurrentId(e.target.value)} className="bg-transparent font-mono font-bold text-slate-800 w-16 md:w-24 outline-none" />
-               {copied ? <Check size={12} className="text-green-500"/> : <Copy size={12} className="text-slate-400"/>}
+               <button onClick={() => {navigator.clipboard.writeText(currentId); setCopied(true); setTimeout(()=>setCopied(false), 2000);}} title="IDコピー">
+                 {copied ? <Check size={12} className="text-green-500"/> : <Copy size={12} className="text-slate-400"/>}
+               </button>
              </div>
+             <button onClick={shareLink} className="p-1.5 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100" title="共有リンク"><Link size={14}/></button>
           </div>
           <div className="flex items-center gap-1 md:gap-3">
              <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={16}/> <span className="hidden md:inline">読込</span></button>
@@ -342,23 +453,47 @@ export default function App() {
           </div>
         </header>
 
-        {/* キャンバスエリア */}
-        <div className="flex-1 bg-slate-100 overflow-auto flex justify-center items-start pt-4 md:items-center md:pt-0 custom-scrollbar relative">
-          <div className="bg-white shadow-2xl rounded-lg overflow-hidden border border-slate-200 relative shrink-0">
-             <Stage width={1189} height={841} ref={stageRef} onMouseDown={e => { if(e.target===e.target.getStage()) clearSelection(); }} onTouchStart={e => { if(e.target===e.target.getStage()) clearSelection(); }}>
+        {errorMsg && <div className="bg-red-50 text-red-600 px-4 py-2 text-xs border-b border-red-100 flex items-center gap-2"><AlertTriangle size={14}/> {errorMsg}</div>}
+
+        {/* キャンバス */}
+        <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative">
+          {/* A4用紙エリアの影 */}
+          <div className="bg-white shadow-2xl relative" style={{ width: 1189, height: 841 }}>
+             <Stage 
+               width={1189} height={841} ref={stageRef} 
+               onMouseDown={handleStageMouseDown} onMouseMove={handleStageMouseMove} onMouseUp={handleStageMouseUp}
+               onTouchStart={handleStageMouseDown} onTouchMove={handleStageMouseMove} onTouchEnd={handleStageMouseUp}
+             >
                <Layer>
+                 {/* 白背景 (JPEG色反転対策 & 出力範囲ガイド) */}
+                 <Rect x={0} y={0} width={1189} height={841} fill="white" listening={false} />
+                 
+                 {/* グリッド & 背景画像 */}
                  {bgImage && <KonvaImage image={useImage(bgImage)[0]} width={1189} height={841} opacity={0.5}/>}
                  {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,841]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,1189,i*50]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
+                 
+                 {/* アイテム */}
                  {elements.map((el) => <StageElement key={el.id} data={el} isSelected={selectedIds.includes(el.id)} onSelect={()=>handleSelect(el.id)} onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))} />)}
+                 
+                 {/* 範囲選択ボックス */}
+                 {selectionBox && (
+                   <Rect 
+                     x={Math.min(selectionBox.x1, selectionBox.x2)} 
+                     y={Math.min(selectionBox.y1, selectionBox.y2)}
+                     width={Math.abs(selectionBox.x2 - selectionBox.x1)}
+                     height={Math.abs(selectionBox.y2 - selectionBox.y1)}
+                     fill="rgba(0, 161, 255, 0.2)" stroke="#00a1ff" listening={false}
+                   />
+                 )}
                  <Transformer ref={transformerRef} boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox} />
                </Layer>
              </Stage>
           </div>
 
-          {/* [スマホ用] 移動コントローラー (D-pad) - 選択時のみ出現 */}
+          {/* モバイルD-pad */}
           {selectedIds.length > 0 && (
-            <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/90 backdrop-blur p-2 rounded-2xl shadow-xl border border-slate-200 z-50 animate-in zoom-in slide-in-from-bottom-4">
+            <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/90 backdrop-blur p-2 rounded-2xl shadow-xl border border-slate-200 z-50 animate-in zoom-in">
                <button onClick={()=>moveSelection(0, -10)} className="dpad-btn"><ArrowUp size={20}/></button>
                <div className="flex gap-2">
                  <button onClick={()=>moveSelection(-10, 0)} className="dpad-btn"><ArrowLeft size={20}/></button>
@@ -370,40 +505,37 @@ export default function App() {
         </div>
       </main>
 
-      {/* --- [スマホ用] ボトムナビゲーション --- */}
+      {/* スマホボトムナビ */}
       <div className="md:hidden h-16 bg-white border-t flex items-center justify-around px-2 z-50 pb-safe shadow-lg">
         <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600">
           <Plus size={24}/><span className="text-[10px] font-bold">追加</span>
         </button>
-        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) clearSelection();}} 
-          className={`nav-btn transition ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>
+        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) clearSelection();}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>
           {multiSelectMode ? <CheckSquare size={24}/> : <MousePointer2 size={24}/>}
-          <span className="text-[10px] font-bold">選択: {multiSelectMode?'ON':'OFF'}</span>
+          <span className="text-[10px] font-bold">選択</span>
         </button>
         <button onClick={() => {if(selectedIds.length) moveZ('up');}} className={`nav-btn ${selectedIds.length ? 'text-slate-600':'text-slate-300'}`}>
-          <Layers size={24}/><span className="text-[10px] font-bold">前面へ</span>
+          <Layers size={24}/><span className="text-[10px] font-bold">前面</span>
         </button>
         <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}>
           <Trash2 size={24}/><span className="text-[10px] font-bold">削除</span>
         </button>
       </div>
 
-      {/* --- [スマホ用] アセットドロワー (下から出るメニュー) --- */}
+      {/* モバイルメニュー */}
       {showMobileMenu && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-sm md:hidden" onClick={(e) => e.target === e.currentTarget && setShowMobileMenu(false)}>
-          <div className="bg-white rounded-t-3xl h-[60vh] flex flex-col animate-in slide-in-from-bottom duration-300 shadow-2xl">
+          <div className="bg-white rounded-t-3xl h-[60vh] flex flex-col animate-in slide-in-from-bottom">
             <div className="p-4 border-b flex justify-between items-center">
-              <h2 className="font-bold text-lg text-slate-700 flex items-center gap-2"><Layout size={20}/> アイテム追加</h2>
-              <button onClick={()=>setShowMobileMenu(false)} className="p-2 bg-slate-100 rounded-full hover:bg-slate-200"><X size={20}/></button>
+              <h2 className="font-bold text-lg text-slate-700">アイテム追加</h2>
+              <button onClick={()=>setShowMobileMenu(false)} className="p-2 bg-slate-100 rounded-full"><X size={20}/></button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-              <AssetListContent />
-            </div>
+            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar"><AssetListContent /></div>
           </div>
         </div>
       )}
 
-      {/* --- モーダル (出力) --- */}
+      {/* 出力モーダル */}
       {showExportModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
@@ -419,7 +551,7 @@ export default function App() {
         </div>
       )}
 
-      {/* --- モーダル (読込) --- */}
+      {/* 読込モーダル */}
       {showLoadModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
@@ -429,8 +561,7 @@ export default function App() {
                {projectsList.length===0 && <p className="p-4 text-center text-xs text-slate-400">履歴なし</p>}
              </div>
              <div className="flex gap-2">
-               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm outline-none focus:border-indigo-500"/>
-               <button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
+               <input id="manualId" placeholder="ID入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
              </div>
           </div>
         </div>
