@@ -12,61 +12,65 @@ import {
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
   MousePointer2, CheckSquare, Link, List, AlertTriangle,
   AlignStartVertical, AlignCenterHorizontal, RotateCw, Music,
-  Undo, Redo, ZoomIn, ZoomOut, Sun, Moon,
-  AlignLeft, AlignRight, AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter, Lock, Unlock, Minus,
-  ChevronRight, ChevronLeft, Home, Wand2
+  AlignLeft, AlignRight, AlignTop, AlignBottom, 
+  AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter,
+  MoreHorizontal, Settings, RefreshCw, Wand2, Lock, Unlock
 } from 'lucide-react';
 
-// --- 1. SVG画像の自動読み込み ---
+/**
+ * ============================================================================
+ * 1. 定数・データ処理層
+ * ============================================================================
+ */
+const A4_WIDTH = 1189;  // A4横 (px @ 96dpi approx)
+const A4_HEIGHT = 841;
+const GRID_SIZE = 50;
+
+// SVG画像の自動読み込み
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 
-// パス解析 & 構造化
 const parseSvgStructure = () => {
   const structure = {};
   const flatList = [];
-
   Object.keys(svgModules).forEach((path) => {
     const parts = path.split('/');
-    const fileName = parts.pop().replace('.svg', ''); // 拡張子除去
+    const fileName = parts.pop().replace('.svg', '');
     const folderName = parts.pop();
     const src = svgModules[path];
-
-    // サイドバー用階層データ
     if (!structure[folderName]) structure[folderName] = [];
     structure[folderName].push({ name: decodeURIComponent(fileName), src });
-
-    // 検索用フラットデータ (ファイル名検索用)
-    flatList.push({ 
-      name: decodeURIComponent(fileName), 
-      folder: decodeURIComponent(folderName), 
-      src 
-    });
+    flatList.push({ name: decodeURIComponent(fileName), folder: decodeURIComponent(folderName), src });
   });
   return { structure, flatList };
 };
 
-// --- 2. 背景画像コンポーネント (安全性向上) ---
+/**
+ * ============================================================================
+ * 2. 表示用コンポーネント (再レンダリング抑制)
+ * ============================================================================
+ */
+
+// 背景画像 (読み込みエラー対策)
 const BackgroundLayer = React.memo(({ src, opacity }) => {
   const [image] = useImage(src);
   if (!src || !image) return null;
   return (
     <KonvaImage 
       image={image} 
-      width={1189} 
-      height={841} 
+      width={A4_WIDTH} 
+      height={A4_HEIGHT} 
       opacity={opacity} 
       listening={false} 
     />
   );
 });
 
-// --- 3. アイテムコンポーネント (クラッシュ対策済) ---
-const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }) => {
+// 個別アイテム (画像/テキスト/図形)
+const StageElement = React.memo(({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
-  // サイズ計算
+  // 初期サイズ計算
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
     const maxSize = 80;
@@ -76,8 +80,9 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }
   }
 
   const handleDblClick = () => {
+    if (data.locked) return;
     if (data.type === 'text') {
-      const text = prompt("テキスト編集:", data.text);
+      const text = prompt("テキストを編集:", data.text);
       if (text !== null) onChange({ ...data, text });
     } else {
       const label = prompt("ラベルを入力 (空欄で削除):", data.label || "");
@@ -85,15 +90,21 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }
     }
   };
 
-  // 図形描画
+  // 図形レンダラー
   const renderShape = () => {
-    const commonProps = { fill: data.color || '#6366f1', opacity: 0.8, shadowBlur: 2 };
-    switch (data.shapeType) {
-      case 'rect': return <Rect width={80} height={60} offsetX={40} offsetY={30} cornerRadius={4} {...commonProps} />;
-      case 'circle': return <Circle radius={40} {...commonProps} />;
-      case 'arrow': return <Arrow points={[-40, 0, 40, 0]} pointerLength={10} pointerWidth={10} stroke={data.color||'#6366f1'} strokeWidth={4} />;
-      case 'star': return <Star numPoints={5} innerRadius={20} outerRadius={40} {...commonProps} />;
-      case 'line': return <Line points={[-40, 0, 40, 0]} stroke={data.color||'#6366f1'} strokeWidth={4} />;
+    const props = { 
+      fill: data.color || '#6366f1', 
+      opacity: data.opacity || 0.8, 
+      width: 80, height: 80, 
+      radius: 40,
+      shadowBlur: isSelected ? 5 : 0 
+    };
+    switch(data.shapeType) {
+      case 'rect': return <Rect {...props} width={80} height={60} cornerRadius={4} offsetX={40} offsetY={30} />;
+      case 'circle': return <Circle {...props} />;
+      case 'star': return <Star numPoints={5} innerRadius={20} outerRadius={40} fill={props.fill} opacity={props.opacity} />;
+      case 'arrow': return <Arrow points={[-30,0, 30,0]} pointerLength={10} pointerWidth={10} stroke={props.fill} strokeWidth={5} />;
+      case 'line': return <Line points={[-40,0, 40,0]} stroke={props.fill} strokeWidth={5} lineCap="round" />;
       default: return null;
     }
   };
@@ -110,12 +121,8 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }
       onClick={(e) => { e.cancelBubble = true; onSelect(e); }}
       onTap={(e) => { e.cancelBubble = true; onSelect(e); }}
       onDblClick={handleDblClick} onDblTap={handleDblClick}
-      onDragEnd={(e) => {
-        if(data.locked) return;
-        onChange({ ...data, x: e.target.x(), y: e.target.y() });
-      }}
+      onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
       onTransformEnd={() => {
-        if(data.locked) return;
         const node = shapeRef.current;
         onChange({ 
           ...data, 
@@ -131,7 +138,7 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }
                : <Rect width={40} height={40} fill="#e2e8f0" stroke="#94a3b8" offsetX={20} offsetY={20} cornerRadius={4}/>}
           {data.label && (
             <KonvaText 
-              text={data.label} fontSize={14} fill="#3b82f6" fontStyle="bold"
+              text={data.label} fontSize={14} fill="blue" fontStyle="bold"
               offsetX={(data.label.length * 7) / 2} offsetY={-height/2 - 15}
               stroke="white" strokeWidth={0.5} listening={false}
             />
@@ -142,28 +149,22 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange, theme }
       ) : (
         <KonvaText 
           text={data.text} fontSize={data.fontSize || 24} 
-          fill={data.color || (theme === 'dark' ? '#f8fafc' : '#334155')}
+          fill={data.color || '#333'}
           fontFamily="sans-serif" offsetX={(data.text.length * 12) / 2} offsetY={12}
         />
       )}
       {data.locked && <Lock size={16} className="text-red-500" x={20} y={-20} />}
     </Group>
   );
-}, (prev, next) => {
-  // パフォーマンス最適化: 必要なプロパティが変わった時だけ再レンダリング
-  return (
-    prev.data.x === next.data.x &&
-    prev.data.y === next.data.y &&
-    prev.data.rotation === next.data.rotation &&
-    prev.data.text === next.data.text &&
-    prev.data.label === next.data.label &&
-    prev.isSelected === next.isSelected &&
-    prev.theme === next.theme
-  );
-});
+}, (prev, next) => JSON.stringify(prev.data) === JSON.stringify(next.data) && prev.isSelected === next.isSelected);
 
+/**
+ * ============================================================================
+ * 3. メインアプリケーション
+ * ============================================================================
+ */
 export default function App() {
-  // --- State Management ---
+  // --- State ---
   const [elements, setElements] = useState([]);
   const [history, setHistory] = useState([[]]);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -173,8 +174,9 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectionBox, setSelectionBox] = useState(null);
+  const [clipboard, setClipboard] = useState([]);
   
-  const [currentId, setCurrentId] = useState(uuidv4().slice(0,8));
+  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
   const [projectName, setProjectName] = useState("無題のプロジェクト");
   
   const [showExportModal, setShowExportModal] = useState(false);
@@ -182,23 +184,15 @@ export default function App() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showCounter, setShowCounter] = useState(false);
   const [showPresetMenu, setShowPresetMenu] = useState(false);
-  const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   
   const [projectsList, setProjectsList] = useState([]);
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
+  const [msg, setMsg] = useState({ type: '', text: '' }); // 通知メッセージ
   const [copied, setCopied] = useState(false);
-  const [clipboard, setClipboard] = useState([]);
   
-  const [theme, setTheme] = useState('light');
   const [snapToGrid, setSnapToGrid] = useState(false);
-  const [showGrid, setShowGrid] = useState(true);
   const [zoom, setZoom] = useState(1);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [colorPicker, setColorPicker] = useState('#6366f1');
 
-  // アセット読み込み
+  // データ
   const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
   
   const stageRef = useRef(null);
@@ -208,7 +202,7 @@ export default function App() {
   const pushHistory = useCallback((newEls) => {
     const newHist = history.slice(0, historyIndex + 1);
     newHist.push(JSON.parse(JSON.stringify(newEls)));
-    if (newHist.length > 30) newHist.shift();
+    if (newHist.length > 20) newHist.shift();
     setHistory(newHist);
     setHistoryIndex(newHist.length - 1);
   }, [history, historyIndex]);
@@ -227,23 +221,14 @@ export default function App() {
     }
   };
 
-  // --- アイテム変更ハンドラ (クラッシュ対策) ---
-  const handleElementChange = useCallback((newAttrs) => {
+  // アイテム更新ラッパー (履歴追加)
+  const updateElement = (newAttr) => {
     setElements(prev => {
-      const next = prev.map(el => el.id === newAttrs.id ? newAttrs : el);
-      // ドラッグ終了時などに履歴追加（ここでは簡易的に）
+      const next = prev.map(el => el.id === newAttr.id ? newAttr : el);
+      pushHistory(next);
       return next;
     });
-  }, []);
-
-  // ドラッグ終了時のみ履歴に追加するためのラッパー
-  const handleElementChangeEnd = useCallback((newAttrs) => {
-    setElements(prev => {
-      const next = prev.map(el => el.id === newAttrs.id ? newAttrs : el);
-      pushHistory(next); // 履歴に追加
-      return next;
-    });
-  }, [pushHistory]);
+  };
 
   // --- 初期化 ---
   useEffect(() => {
@@ -253,7 +238,7 @@ export default function App() {
     else fetchProjectList();
   }, []);
 
-  // --- Transformer更新 ---
+  // --- Transformer同期 ---
   useEffect(() => {
     if (transformerRef.current && stageRef.current) {
       const nodes = selectedIds.map(id => stageRef.current.findOne('#' + id)).filter(Boolean);
@@ -262,118 +247,97 @@ export default function App() {
     }
   }, [selectedIds, elements]);
 
-  // --- ★スマートアセット検索 (ファイル名優先) ---
+  // --- プリセット用スマート検索 ---
   const findBestAsset = (keywords) => {
-    // 1. 完全一致または前方一致で探す
     let candidates = allAssets.filter(asset => 
-      keywords.some(k => asset.name.includes(k))
+      keywords.some(k => asset.name.includes(k) || asset.folder.includes(k))
     );
-    
-    // 2. "上" (Top view) を含むものを最優先
     const topView = candidates.find(c => c.name.includes('上') || c.name.includes('top'));
     if (topView) return topView.src;
-
-    // 3. なければ "A" を含むもの
-    const typeA = candidates.find(c => c.name.includes('A'));
-    if (typeA) return typeA.src;
-
-    // 4. なければ最初の候補
     return candidates.length > 0 ? candidates[0].src : null;
   };
 
-  // --- ★プリセット配置ロジック (リスト準拠) ---
   const applyPreset = (type) => {
-    const cx = 1189 / 2;
-    const cy = 841 * 0.7;
+    const cx = A4_WIDTH / 2;
+    const cy = A4_HEIGHT * 0.7;
     const newEls = [];
 
-    // 特定のファイル名を狙い撃ち
-    const chairSrc = findBestAsset(['椅子A上', '椅子丸A上', '椅子', 'chair']);
-    const standSrc = findBestAsset(['譜面台A', '譜面台', 'stand']);
-    const pianoSrc = findBestAsset(['グランドピアノA', 'piano']);
-    const timpSrc  = findBestAsset(['ティンパニAG', 'timpani']);
-    const bassSrc  = findBestAsset(['コントラバスA', 'bass']);
+    // アセット検索
+    const chairSrc = findBestAsset(['椅子', 'chair', 'seat']);
+    const standSrc = findBestAsset(['譜面台', 'stand']);
+    const pianoSrc = findBestAsset(['ピアノ', 'piano']);
+    const timpSrc  = findBestAsset(['ティンパニ', 'timpani']);
 
-    const createItem = (name, label, x, y, rot, src) => ({
-      id: uuidv4(),
-      type: src ? 'image' : 'text',
-      src: src,
-      text: src ? null : (label || name),
-      label: src ? (label || name) : null,
-      x, y, rotation: rot, scaleX:1, scaleY:1
-    });
+    const add = (name, x, y, rot, src, label='') => {
+      newEls.push({
+        id: uuidv4(),
+        type: src ? 'image' : 'shape',
+        shapeType: 'rect', // 画像がない場合は四角
+        src: src,
+        color: '#cbd5e1',
+        text: src ? null : name,
+        label: label || name,
+        x, y, rotation: rot, scaleX:1, scaleY:1
+      });
+    };
 
     if (type === 'orchestra') {
-      // オーケストラ (2管編成)
       const strings = [
         {name:'1st Vn', r:250, s:160, e:230, c:6},
         {name:'2nd Vn', r:350, s:160, e:230, c:5},
         {name:'Va', r:350, s:310, e:380, c:4},
         {name:'Vc', r:250, s:310, e:380, c:4},
-        {name:'Cb', r:450, s:300, e:360, c:3, src:bassSrc}, // コントラバス指定
+        {name:'Cb', r:450, s:300, e:360, c:3},
       ];
       strings.forEach(sec => {
         const step = (sec.e - sec.s) / (sec.c - 1 || 1);
         for(let i=0; i<sec.c; i++){
           const rad = (sec.s + step*i) * Math.PI/180;
-          const x = cx + sec.r * Math.cos(rad);
-          const y = cy + sec.r * Math.sin(rad) * 0.7;
           const rot = (sec.s + step*i) + 90;
-          newEls.push(createItem('椅子', sec.name, x, y, rot, sec.src || chairSrc));
-          if(standSrc && !sec.src) newEls.push(createItem('譜面台', '', x-20*Math.cos(rad), y-20*Math.sin(rad), rot, standSrc));
+          add('椅子', cx + sec.r*Math.cos(rad), cy + sec.r*Math.sin(rad)*0.7, rot, chairSrc, sec.name);
+          if(standSrc) add('譜面台', cx + (sec.r-20)*Math.cos(rad), cy + (sec.r-20)*Math.sin(rad)*0.7, rot, standSrc);
         }
       });
       // 木管
       for(let i=0; i<4; i++) {
-        newEls.push(createItem('椅子', ['Fl','Fl','Ob','Ob'][i], cx-100+i*66, cy-150, 0, chairSrc));
-        if(standSrc) newEls.push(createItem('譜面台', '', cx-100+i*66, cy-120, 0, standSrc));
+        add('椅子', cx-100+i*66, cy-150, 0, chairSrc, ['Fl','Fl','Ob','Ob'][i]);
+        if(standSrc) add('譜面台', cx-100+i*66, cy-120, 0, standSrc);
       }
-      for(let i=0; i<4; i++) {
-        newEls.push(createItem('椅子', ['Cl','Cl','Fg','Fg'][i], cx-100+i*66, cy-220, 0, chairSrc));
-        if(standSrc) newEls.push(createItem('譜面台', '', cx-100+i*66, cy-190, 0, standSrc));
-      }
-      // 打楽器
-      if(timpSrc) newEls.push(createItem('Timp', 'Timp', cx, cy-350, 0, timpSrc));
       // 指揮者
-      newEls.push(createItem('Cond', 'Conductor', cx, cy+80, 0, null));
+      add('Cond', cx, cy+80, 0, null, 'Conductor');
     }
     else if (type === 'brass') {
-      // 吹奏楽
       const rows = [{r:200,c:8,n:'Cl/Fl'}, {r:300,c:10,n:'Sax/Trp'}, {r:400,c:12,n:'Trb/Euph'}];
       rows.forEach(r => {
         const step = (350-190)/(r.c-1);
         for(let i=0; i<r.c; i++){
           const rad = (190+step*i)*Math.PI/180;
-          const x = cx + r.r*Math.cos(rad);
-          const y = cy + r.r*Math.sin(rad)*0.6;
           const rot = (190+step*i)+90;
-          newEls.push(createItem('椅子', r.n, x, y, rot, chairSrc));
-          if(standSrc) newEls.push(createItem('譜面台', '', x-20*Math.cos(rad), y-20*Math.sin(rad), rot, standSrc));
+          add('椅子', cx + r.r*Math.cos(rad), cy + r.r*Math.sin(rad)*0.6, rot, chairSrc, r.n);
         }
       });
     }
     else if (type === 'bigband') {
-      // ビッグバンド
       const rows = [{y:cy-50,c:5,n:'Sax'}, {y:cy-120,c:4,n:'Trb'}, {y:cy-190,c:4,n:'Trp'}];
       rows.forEach(r => {
         const startX = cx - ((r.c-1)*40);
         for(let i=0; i<r.c; i++){
-          newEls.push(createItem('椅子', r.n, startX+i*80, r.y, 0, chairSrc));
-          if(standSrc) newEls.push(createItem('譜面台', '', startX+i*80, r.y+30, 0, standSrc));
+          add('椅子', startX+i*80, r.y, 0, chairSrc, r.n);
+          if(standSrc) add('譜面台', startX+i*80, r.y+30, 0, standSrc);
         }
       });
-      if(pianoSrc) newEls.push(createItem('Pf', 'Pf', cx-400, cy, 0, pianoSrc));
-      newEls.push(createItem('Dr', 'Drums', cx+350, cy-50, 0, null));
+      if(pianoSrc) add('Pf', cx-400, cy, 0, pianoSrc, 'Pf');
+      add('Dr', cx+350, cy-50, 0, null, 'Drums');
     }
 
     setElements(prev => [...prev, ...newEls]);
     pushHistory([...elements, ...newEls]);
     setShowPresetMenu(false);
     setShowMobileMenu(false);
-    setSuccessMsg('配置しました');
+    setMsg({type:'success', text:`${type} プリセットを配置しました`});
   };
 
-  // --- 基本操作系 ---
+  // --- 操作ロジック ---
   const handleSelect = (id) => {
     if (multiSelectMode) {
       setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
@@ -382,12 +346,12 @@ export default function App() {
     }
   };
 
+  // 範囲選択
   const handleStageMouseDown = (e) => {
-    if (e.target === e.target.getStage()) {
-      if (!multiSelectMode) setSelectedIds([]);
-      const pos = e.target.getStage().getPointerPosition();
-      setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
-    }
+    if (e.target !== e.target.getStage()) return;
+    if (!multiSelectMode) setSelectedIds([]);
+    const pos = e.target.getStage().getPointerPosition();
+    setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
   };
 
   const handleStageMouseMove = (e) => {
@@ -411,7 +375,7 @@ export default function App() {
     }
   };
 
-  // --- ツール機能 ---
+  // 整列・回転
   const alignElements = (type) => {
     if (selectedIds.length < 2) return;
     const targets = elements.filter(el => selectedIds.includes(el.id));
@@ -423,7 +387,7 @@ export default function App() {
     } else if (type === 'distributeX') {
       const sorted = [...targets].sort((a,b) => a.x - b.x);
       const span = sorted[sorted.length-1].x - sorted[0].x;
-      const step = span / (sorted.length-1);
+      const step = span / (sorted.length - 1);
       sorted.forEach((el, i) => {
         newEls = newEls.map(e => e.id === el.id ? { ...e, x: sorted[0].x + step * i } : e);
       });
@@ -438,27 +402,22 @@ export default function App() {
     pushHistory(newEls);
   };
 
-  const moveZ = (dir) => {
-    let newEls = [...elements];
-    const targets = newEls.filter(el => selectedIds.includes(el.id));
-    const others = newEls.filter(el => !selectedIds.includes(el.id));
-    if (dir === 'up' || dir === 'top') newEls = [...others, ...targets];
-    else newEls = [...targets, ...others];
+  const toggleLock = () => {
+    const newEls = elements.map(el => selectedIds.includes(el.id) ? { ...el, locked: !el.locked } : el);
     setElements(newEls);
-    pushHistory(newEls);
   };
 
-  // --- サーバー/ファイル操作 ---
+  // --- ファイル/サーバー ---
   const saveToServer = async () => {
+    if(!currentId) return alert("IDを入力してください");
     try {
       const data = { id: currentId, name: projectName, elements, bgImage, bgOpacity, timestamp: new Date() };
       localStorage.setItem(`project_${currentId}`, JSON.stringify(data));
-      // URL更新
       const newUrl = `${window.location.pathname}?id=${currentId}`;
       window.history.pushState({}, '', newUrl);
-      setSuccessMsg(`保存完了 (ID: ${currentId})`);
+      setMsg({type:'success', text:`保存完了 (ID: ${currentId})`});
       fetchProjectList();
-    } catch(e) { setErrorMsg("保存失敗"); }
+    } catch(e) { setMsg({type:'error', text:"保存失敗"}); }
   };
 
   const loadFromServer = (id) => {
@@ -466,8 +425,8 @@ export default function App() {
     if (data) {
       const p = JSON.parse(data);
       setElements(p.elements||[]); setBgImage(p.bgImage||null); setProjectName(p.name);
-      setCurrentId(id); setShowLoadModal(false); setSuccessMsg("読み込み成功");
-    } else setErrorMsg("見つかりません");
+      setCurrentId(id); setShowLoadModal(false); setMsg({type:'success', text:"読み込み成功"});
+    } else setMsg({type:'error', text:"見つかりません"});
   };
 
   const fetchProjectList = () => {
@@ -478,41 +437,52 @@ export default function App() {
   const handleShare = () => {
     const url = `${window.location.origin}${window.location.pathname}?id=${currentId}`;
     navigator.clipboard.writeText(url);
-    setSuccessMsg("URLをコピーしました");
+    setMsg({type:'success', text:"URLをコピーしました"});
   };
 
-  const handleExport = (type) => {
-    setShowExportModal(false); setSelectedIds([]);
-    setTimeout(() => {
-      const stage = stageRef.current;
-      const dataURL = stage.toDataURL({ pixelRatio: 2, mimeType: type==='JPG'?'image/jpeg':'image/png', quality:1 });
-      const pxToInch = 0.010416;
+  const handleBgImport = (e) => {
+    const file = e.target.files[0];
+    if(file){ 
+      const r = new FileReader(); 
+      r.onload=()=>setBgImage(r.result); 
+      r.readAsDataURL(file);
+    }
+  };
 
+  // --- エクスポート (A4白背景対応) ---
+  const handleExport = (type) => {
+    const stage = stageRef.current;
+    const fileName = `${projectName}_${currentId}`;
+    setSelectedIds([]); setSelectionBox(null);
+
+    setTimeout(() => {
+      const dataURL = stage.toDataURL({ pixelRatio: 2, mimeType: type==='JPG'?'image/jpeg':'image/png', quality:1 });
       if(type === 'PPTX') {
         const pptx = new PptxGenJS();
         const slide = pptx.addSlide();
-        slide.addShape(pptx.ShapeType.rect, {x:0,y:0,w:11.69,h:8.27,fill:'FFFFFF'}); // 白背景
-        slide.addText(projectName, {x:0.2,y:0.2,fontSize:18});
+        slide.addShape(pptx.ShapeType.rect, {x:0,y:0,w:11.69,h:8.27,fill:'FFFFFF'});
         elements.forEach(el => {
+          const pxToInch = 0.010416;
           const w = (el.type==='image'?50:100)*pxToInch; const h = (el.type==='image'?50:30)*pxToInch;
           const x = (el.x*pxToInch)-w/2; const y = (el.y*pxToInch)-h/2;
           if(el.type==='image') {
             slide.addImage({ path:el.src, x, y, w, h, rotate:el.rotation||0 });
-            if(el.label) slide.addText(el.label, { x, y:y+h, fontSize:9, align:'center' });
+            if(el.label) slide.addText(el.label, { x, y:y+h, fontSize:9, align:'center', color:'0000FF' });
           } else slide.addText(el.text, { x, y, fontSize:12, rotate:el.rotation||0 });
         });
-        pptx.writeFile({ fileName: `${projectName}.pptx` });
+        pptx.writeFile({ fileName: `${fileName}.pptx` });
       } else if (type === 'PDF') {
-        const doc = new jsPDF('l', 'px', [1189, 841]);
-        doc.addImage(dataURL, 'PNG', 0, 0, 1189, 841);
-        doc.save(`${projectName}.pdf`);
+        const doc = new jsPDF('l', 'px', [A4_WIDTH, A4_HEIGHT]);
+        doc.addImage(dataURL, 'PNG', 0, 0, A4_WIDTH, A4_HEIGHT);
+        doc.save(`${fileName}.pdf`);
       } else if (type === 'JPG') {
-        const link = document.createElement('a'); link.download = `${projectName}.jpg`; link.href = dataURL; link.click();
+        const link = document.createElement('a'); link.download = `${fileName}.jpg`; link.href = dataURL; link.click();
       }
+      setShowExportModal(false);
     }, 100);
   };
 
-  // --- PCショートカット ---
+  // --- ショートカットキー ---
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
@@ -530,13 +500,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedIds, clipboard, elements, historyIndex]);
 
-  // --- UI部品 ---
+  // --- ツールバー/サイドバーUI ---
   const AssetListContent = () => (
     <div className="space-y-4 pb-20 md:pb-0">
       <div className="grid grid-cols-2 gap-2">
         <button onClick={()=>{
           const t=prompt("テキスト:"); 
-          if(t) setElements(p=>[...p, {id:uuidv4(), type:'text', text:t, x:595, y:420}]);
+          if(t) setElements(p=>[...p, {id:uuidv4(), type:'text', text:t, x:A4_WIDTH/2, y:A4_HEIGHT/2}]);
         }} className="py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-700">
           <Type size={16}/> 文字追加
         </button>
@@ -546,12 +516,17 @@ export default function App() {
       </div>
       
       {showPresetMenu && (
-        <div className="bg-slate-50 border rounded-xl p-2 space-y-1">
+        <div className="bg-slate-50 border rounded-xl p-2 space-y-1 animate-in slide-in-from-top-2">
           <button onClick={()=>applyPreset('orchestra')} className="w-full text-left p-2 hover:bg-white rounded text-xs">🎻 オーケストラ(2管)</button>
           <button onClick={()=>applyPreset('brass')} className="w-full text-left p-2 hover:bg-white rounded text-xs">🎺 吹奏楽</button>
           <button onClick={()=>applyPreset('bigband')} className="w-full text-left p-2 hover:bg-white rounded text-xs">🎷 ビッグバンド</button>
         </div>
       )}
+
+      <button onClick={()=>{
+        setElements(p=>[...p, {id:uuidv4(), type:'shape', shapeType:'rect', x:A4_WIDTH/2, y:A4_HEIGHT/2, color:'#64748b'}]);
+        setShowMobileMenu(false);
+      }} className="w-full py-2 bg-slate-100 rounded text-xs font-bold text-slate-600 hover:bg-slate-200">⬜ 四角形を追加</button>
 
       {Object.entries(assets).map(([folder, items]) => (
         <details key={folder} className="group">
@@ -561,10 +536,10 @@ export default function App() {
           <div className="grid grid-cols-4 md:grid-cols-3 gap-2 pl-2 mt-1">
             {items.map(item => (
               <button key={item.name} onClick={()=>{
-                setElements(p=>[...p, {id:uuidv4(), type:'image', src:item.src, label:item.name, x:595, y:420}]);
+                setElements(p=>[...p, {id:uuidv4(), type:'image', src:item.src, label:item.name, x:A4_WIDTH/2, y:A4_HEIGHT/2, rotation:0}]);
                 setShowMobileMenu(false);
-              }} className="aspect-square bg-white border rounded flex flex-col items-center justify-center p-1 hover:border-indigo-500">
-                <img src={item.src} className="w-full h-8 object-contain"/>
+              }} className="aspect-square bg-white border rounded flex flex-col items-center justify-center p-1 hover:border-indigo-500 shadow-sm transition active:scale-95">
+                <img src={item.src} className="w-full h-8 object-contain mb-1"/>
                 <span className="text-[8px] truncate w-full text-center text-slate-400">{item.name}</span>
               </button>
             ))}
@@ -573,15 +548,13 @@ export default function App() {
       ))}
       <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl text-xs font-bold text-slate-500 cursor-pointer">
         <Upload size={16}/> 下絵読込
-        <input type="file" accept="image/*" className="hidden" onChange={(e)=>{
-          const f=e.target.files[0]; if(f){const r=new FileReader(); r.onload=()=>setBgImage(r.result); r.readAsDataURL(f);}
-        }}/>
+        <input type="file" accept="image/*" className="hidden" onChange={handleBgImport}/>
       </label>
     </div>
   );
 
   return (
-    <div className={`h-screen flex flex-col ${theme==='dark'?'dark bg-slate-900 text-white':'bg-slate-50 text-slate-900'}`}>
+    <div className="flex h-screen bg-[#F8FAFC] font-sans text-slate-800 overflow-hidden flex-col md:flex-row">
       
       {/* PCサイドバー */}
       <aside className="hidden md:flex w-80 bg-white border-r border-slate-200 flex-col z-20 shadow-xl">
@@ -591,16 +564,14 @@ export default function App() {
 
       {/* メインエリア */}
       <main className="flex-1 flex flex-col relative h-full">
-        {/* ヘッダー */}
-        <header className="h-16 bg-white border-b px-4 flex items-center justify-between z-10 shrink-0">
+        <header className="h-16 bg-white border-b px-4 flex items-center justify-between z-10 shrink-0 shadow-sm">
           <div className="flex items-center gap-2 overflow-hidden flex-1">
              <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-32 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             {/* ID表示 (見切れ防止: min-width) */}
              <div className="flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0 min-w-[140px]">
                <span className="font-mono text-slate-500">ID:</span>
                <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none cursor-default truncate" />
              </div>
-             <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 shrink-0" title="共有URLをコピー"><Link size={16}/></button>
+             <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 shrink-0" title="URL共有"><Link size={16}/></button>
           </div>
           <div className="flex items-center gap-1 md:gap-3 shrink-0">
              {selectedIds.length > 0 && (
@@ -608,6 +579,7 @@ export default function App() {
                  <button onClick={()=>alignElements('top')} className="p-1.5 hover:bg-white rounded" title="上揃え"><AlignStartVertical size={18}/></button>
                  <button onClick={()=>alignElements('distributeX')} className="p-1.5 hover:bg-white rounded" title="等間隔"><AlignHorizontalDistributeCenter size={18}/></button>
                  <button onClick={()=>rotateSelected(45)} className="p-1.5 hover:bg-white rounded" title="回転"><RotateCw size={18}/></button>
+                 <button onClick={toggleLock} className="p-1.5 hover:bg-white rounded text-red-500" title="ロック"><Lock size={18}/></button>
                </div>
              )}
              <button onClick={()=>setShowCounter(!showCounter)} className={`btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={18}/></button>
@@ -617,48 +589,48 @@ export default function App() {
           </div>
         </header>
 
-        {/* 備品カウンター */}
-        {showCounter && (
-          <div className="absolute top-20 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in fade-in zoom-in-95">
-            <div className="flex justify-between items-center mb-2">
-              <h3 className="font-bold text-sm flex items-center gap-2 text-slate-600"><List size={14}/> 備品集計</h3>
-              <button onClick={()=>setShowCounter(false)}><X size={14}/></button>
-            </div>
-            <div className="space-y-1">
-              {Object.entries(elements.reduce((acc, el) => {
-                const key = el.label || el.name || (el.type === 'text' ? 'テキスト' : '不明');
-                acc[key] = (acc[key] || 0) + 1;
-                return acc;
-              }, {})).map(([name, count]) => (
-                <div key={name} className="flex justify-between text-xs border-b border-slate-100 pb-1 last:border-0">
-                  <span className="truncate w-40">{name}</span>
-                  <span className="font-bold bg-slate-100 px-2 rounded-full">{count}</span>
-                </div>
-              ))}
-            </div>
+        {/* トースト通知 */}
+        {msg.text && (
+          <div className={`fixed top-20 left-1/2 -translate-x-1/2 px-6 py-2 rounded-full shadow-xl z-50 font-bold text-sm flex items-center gap-2 animate-in slide-in-from-top-4 ${msg.type==='error'?'bg-red-500 text-white':'bg-slate-800 text-white'}`}>
+            {msg.type==='error' ? <AlertTriangle size={16}/> : <Check size={16}/>} {msg.text}
+            <button onClick={()=>setMsg({type:'',text:''})}><X size={14} className="opacity-50 hover:opacity-100"/></button>
           </div>
         )}
 
-        {/* トースト通知 */}
-        {(errorMsg || successMsg) && <div className={`fixed top-20 left-1/2 -translate-x-1/2 px-6 py-2 rounded-full shadow-xl z-50 font-bold text-sm flex items-center gap-2 ${errorMsg?'bg-red-500 text-white':'bg-slate-800 text-white'}`}>{errorMsg ? <AlertTriangle size={16}/> : <Check size={16}/>} {errorMsg || successMsg}</div>}
+        {/* 備品カウンター */}
+        {showCounter && (
+          <div className="absolute top-20 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in fade-in zoom-in-95">
+            <div className="flex justify-between items-center mb-2 border-b pb-1">
+              <h3 className="font-bold text-sm text-slate-600">備品集計</h3><button onClick={()=>setShowCounter(false)}><X size={14}/></button>
+            </div>
+            {Object.entries(elements.reduce((acc, el) => {
+              const key = el.label || el.name || (el.type === 'text' ? 'テキスト' : 'アイテム');
+              acc[key] = (acc[key] || 0) + 1;
+              return acc;
+            }, {})).map(([name, count]) => (
+              <div key={name} className="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0">
+                <span className="truncate w-40">{name}</span><span className="font-bold bg-slate-100 px-2 rounded-full">{count}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* キャンバス */}
         <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative">
-          <div className="bg-white shadow-2xl relative" style={{ width: 1189, height: 841 }}>
+          <div className="bg-white shadow-2xl relative" style={{ width: A4_WIDTH, height: A4_HEIGHT }}>
              <Stage 
-               width={1189} height={841} ref={stageRef} 
+               width={A4_WIDTH} height={A4_HEIGHT} ref={stageRef} 
                onMouseDown={handleStageMouseDown} onMouseMove={handleStageMouseMove} onMouseUp={handleStageMouseUp}
                onTouchStart={handleStageMouseDown} onTouchMove={handleStageMouseMove} onTouchEnd={handleStageMouseUp}
              >
                <Layer>
-                 {/* 白背景 (JPEG対策) */}
-                 <Rect x={0} y={0} width={1189} height={841} fill="white" listening={false} shadowColor="black" shadowBlur={20} shadowOpacity={0.1}/>
-                 
-                 {/* 背景画像 (安全版) */}
+                 {/* A4白紙 (JPEG透過対策) */}
+                 <Rect x={0} y={0} width={A4_WIDTH} height={A4_HEIGHT} fill="white" listening={false} shadowColor="black" shadowBlur={10} shadowOpacity={0.1}/>
+                 {/* 背景画像 */}
                  {bgImage && <BackgroundLayer src={bgImage} opacity={bgOpacity}/>}
-                 
                  {/* グリッド */}
-                 {showGrid && [...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,841]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
+                 {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,A4_HEIGHT]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
+                 {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,A4_WIDTH,i*50]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
                  
                  {/* アイテム */}
                  {elements.map((el) => (
@@ -666,7 +638,7 @@ export default function App() {
                      key={el.id} data={el} 
                      isSelected={selectedIds.includes(el.id)} 
                      onSelect={()=>handleSelect(el.id)} 
-                     onChange={handleElementChangeEnd}
+                     onChange={updateElement}
                    />
                  ))}
                  
@@ -735,7 +707,7 @@ export default function App() {
                {projectsList.length===0 && <p className="p-4 text-center text-xs text-slate-400">履歴なし</p>}
              </div>
              <div className="flex gap-2">
-               <input id="manualId" placeholder="ID入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
+               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
              </div>
           </div>
         </div>
