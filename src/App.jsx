@@ -228,6 +228,167 @@ const EditModal = ({ show, title, value, onSave, onClose }) => {
   );
 };
 
+// ヘルプモーダル（初心者向けガイド）
+const HelpModal = ({ show, onClose }) => {
+  if (!show) return null;
+
+  return (
+    <div className="fixed inset-0 z-[99] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[80vh] overflow-y-auto animate-in zoom-in-95 shadow-2xl">
+        <div className="flex justify-between items-center mb-4 border-b pb-3">
+          <h2 className="text-2xl font-bold text-indigo-600 flex items-center gap-2">
+            <Sparkles size={24}/> 使い方ガイド
+          </h2>
+          <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-full transition">
+            <X size={20}/>
+          </button>
+        </div>
+
+        <div className="space-y-6">
+          {/* 基本操作 */}
+          <section>
+            <h3 className="font-bold text-lg mb-3 flex items-center gap-2 text-slate-800">
+              <MousePointer2 size={20} className="text-indigo-600"/> 基本操作
+            </h3>
+            <div className="space-y-2 text-sm text-slate-700">
+              <div className="flex gap-3 items-start">
+                <span className="font-bold text-indigo-600 min-w-[100px]">アイテム追加:</span>
+                <span>左サイドバー（PC）またはボトムメニュー（スマホ）から楽器・機材をクリック</span>
+              </div>
+              <div className="flex gap-3 items-start">
+                <span className="font-bold text-indigo-600 min-w-[100px]">移動:</span>
+                <span>アイテムをドラッグ＆ドロップで自由に配置</span>
+              </div>
+              <div className="flex gap-3 items-start">
+                <span className="font-bold text-indigo-600 min-w-[100px]">編集:</span>
+                <span>アイテムを<strong>ダブルクリック</strong>でラベルやテキストを編集</span>
+              </div>
+              <div className="flex gap-3 items-start">
+                <span className="font-bold text-indigo-600 min-w-[100px]">選択:</span>
+                <span>クリックで単一選択、ドラッグで範囲選択、複数選択モード（スマホ）も利用可能</span>
+              </div>
+              <div className="flex gap-3 items-start">
+                <span className="font-bold text-indigo-600 min-w-[100px]">削除:</span>
+                <span>選択後、<kbd className="px-2 py-1 bg-slate-200 rounded text-xs">Delete</kbd>キーまたは削除ボタン</span>
+              </div>
+            </div>
+          </section>
+
+          {/* ラベル機能 */}
+          <section className="bg-indigo-50 p-4 rounded-xl">
+            <h3 className="font-bold text-lg mb-3 flex items-center gap-2 text-indigo-800">
+              <Type size={20}/> ラベル機能とは？
+            </h3>
+            <div className="space-y-2 text-sm text-slate-700">
+              <p>各アイテム（楽器や機材）に<strong className="text-indigo-700">名前や番号を付けられる機能</strong>です。</p>
+              <p className="font-bold text-indigo-700">使い方:</p>
+              <ol className="list-decimal list-inside space-y-1 ml-2">
+                <li>配置したアイテムを<strong>ダブルクリック</strong></li>
+                <li>ラベル編集モーダルが表示される</li>
+                <li>「1st Vn」「Fl1」「スピーカーA」など自由に入力</li>
+                <li>ラベルがアイテムの上に表示される</li>
+              </ol>
+              <div className="mt-3 p-3 bg-white rounded border-l-4 border-indigo-500">
+                <p className="font-bold text-indigo-700">💡 活用例</p>
+                <p className="text-xs">「1st Vn」「2nd Vn」で複数のバイオリンを区別、「PAR 1」「PAR 2」で照明を番号管理など</p>
+              </div>
+            </div>
+          </section>
+
+          {/* キーボードショートカット */}
+          <section>
+            <h3 className="font-bold text-lg mb-3 flex items-center gap-2 text-slate-800">
+              ⌨️ キーボードショートカット
+            </h3>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Ctrl + C</span>
+                <span className="text-slate-600">コピー</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Ctrl + V</span>
+                <span className="text-slate-600">ペースト</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Ctrl + Z</span>
+                <span className="text-slate-600">元に戻す</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Ctrl + Y</span>
+                <span className="text-slate-600">やり直し</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Ctrl + S</span>
+                <span className="text-slate-600">保存</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded">
+                <span className="font-mono font-bold">Delete</span>
+                <span className="text-slate-600">削除</span>
+              </div>
+              <div className="flex justify-between p-2 bg-slate-50 rounded col-span-2">
+                <span className="font-mono font-bold">矢印キー</span>
+                <span className="text-slate-600">微調整（Shift+矢印で10px）</span>
+              </div>
+            </div>
+          </section>
+
+          {/* プリセット機能 */}
+          <section>
+            <h3 className="font-bold text-lg mb-3 flex items-center gap-2 text-slate-800">
+              <Music size={20} className="text-indigo-600"/> プリセット配置
+            </h3>
+            <p className="text-sm text-slate-700 mb-2">「プリセット」ボタンで典型的な編成を<strong>自動配置</strong>できます：</p>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2 bg-slate-50 rounded">🎻 弦楽四重奏</div>
+              <div className="p-2 bg-slate-50 rounded">🎺 木管五重奏</div>
+              <div className="p-2 bg-slate-50 rounded">🎺 金管五重奏</div>
+              <div className="p-2 bg-slate-50 rounded">🎻 オーケストラ(2管)</div>
+              <div className="p-2 bg-slate-50 rounded">🎷 ビッグバンド</div>
+              <div className="p-2 bg-slate-50 rounded">🎷 ジャズコンボ</div>
+              <div className="p-2 bg-slate-50 rounded col-span-2">🎤 合唱(4部混声)</div>
+            </div>
+          </section>
+
+          {/* エクスポート */}
+          <section>
+            <h3 className="font-bold text-lg mb-3 flex items-center gap-2 text-slate-800">
+              <Share2 size={20} className="text-indigo-600"/> 出力・共有
+            </h3>
+            <div className="space-y-2 text-sm text-slate-700">
+              <p><strong>4つの形式</strong>でエクスポート可能：</p>
+              <ul className="list-disc list-inside space-y-1 ml-2">
+                <li><strong>PowerPoint (.pptx)</strong>: プレゼン資料に</li>
+                <li><strong>PDF</strong>: 印刷用（高画質）</li>
+                <li><strong>JPEG</strong>: 画像として保存</li>
+                <li><strong>Excel (.xlsx)</strong>: 備品リスト（自動集計）</li>
+              </ul>
+              <p className="mt-2"><strong>共有機能:</strong> 保存後、共有ボタン🔗でURLをコピーして他の人と共有</p>
+            </div>
+          </section>
+
+          {/* Tips */}
+          <section className="bg-amber-50 p-4 rounded-xl border border-amber-200">
+            <h3 className="font-bold text-lg mb-2 flex items-center gap-2 text-amber-800">
+              💡 便利なTips
+            </h3>
+            <ul className="list-disc list-inside space-y-1 text-sm text-slate-700">
+              <li><strong>SVG検索</strong>: サイドバー上部の検索バーで楽器・機材を素早く検索</li>
+              <li><strong>背景画像</strong>: PDF/画像をアップロードして舞台図面を下絵にできます</li>
+              <li><strong>スナップ機能</strong>: グリッドに吸着させて整列が簡単に</li>
+              <li><strong>備品リスト</strong>: リストボタンで配置したアイテムの数を自動集計</li>
+              <li><strong>整列機能</strong>: 複数選択後、整列ボタンで揃えられます</li>
+            </ul>
+          </section>
+        </div>
+
+        <button onClick={onClose} className="mt-6 w-full py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition">
+          始める 🚀
+        </button>
+      </div>
+    </div>
+  );
+};
+
 // ステージ上のアイテム (画像/テキスト/図形)
 const StageElement = React.memo(({ data, isSelected, onSelect, onChange, onEdit }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
@@ -363,8 +524,9 @@ export default function App() {
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectionBox, setSelectionBox] = useState(null);
   const [clipboard, setClipboard] = useState([]);
-  
-  const [currentId, setCurrentId] = useState(uuidv4().slice(0, 8));
+
+  // 完全なUUIDを使用（ID衝突を完全に防止）
+  const [currentId, setCurrentId] = useState(uuidv4());
   const [projectName, setProjectName] = useState("無題のプロジェクト");
   
   const [msg, setMsg] = useState({ type: '', text: '' });
@@ -378,6 +540,7 @@ export default function App() {
   const [showPresetMenu, setShowPresetMenu] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [editModal, setEditModal] = useState(null);
+  const [showHelp, setShowHelp] = useState(false);
 
   const [projectsList, setProjectsList] = useState([]);
   const [svgManifest, setSvgManifest] = useState(null);
@@ -395,6 +558,16 @@ export default function App() {
       .then(r => r.json())
       .then(data => setSvgManifest(data))
       .catch(err => console.error('Failed to load SVG manifest:', err));
+  }, []);
+
+  // 初回訪問検知（オンボーディング）
+  useEffect(() => {
+    const hasVisited = localStorage.getItem('orchestra-visited');
+    if (!hasVisited) {
+      // 初回訪問時にヘルプを表示
+      setTimeout(() => setShowHelp(true), 1000);
+      localStorage.setItem('orchestra-visited', 'true');
+    }
   }, []);
 
   // --- 履歴管理システム（軽量化） ---
@@ -1102,10 +1275,21 @@ export default function App() {
         <header className="h-16 bg-white border-b px-4 flex items-center justify-between z-10 shrink-0 shadow-sm">
           <div className="flex items-center gap-2 overflow-hidden flex-1">
              <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-24 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0 min-w-[140px]">
+             <div className="flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0" title={`完全ID: ${currentId}`}>
                <span className="font-mono text-slate-500">ID:</span>
-               <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none truncate" />
+               <span className="bg-transparent font-mono font-bold text-slate-800 truncate">{currentId.slice(0, 8)}...</span>
              </div>
+             <button onClick={() => {
+               if (confirm('新しいプロジェクトを開始しますか？\n現在の作業は保存されていません。')) {
+                 setElements([]);
+                 setBgImage(null);
+                 setProjectName('無題のプロジェクト');
+                 setCurrentId(uuidv4());
+                 setHistory([[]]);
+                 setHistoryIndex(0);
+                 setMsg({type:'success', text:'新規プロジェクトを作成しました'});
+               }
+             }} className="hidden md:flex p-2 bg-green-50 text-green-600 rounded-full hover:bg-green-100 transition active:scale-95" title="新規プロジェクト"><Plus size={16}/></button>
              <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 transition active:scale-95" title="保存して共有"><Link size={16}/></button>
              {/* 背景不透明度スライダー */}
              {bgImage && (
@@ -1141,8 +1325,9 @@ export default function App() {
                </div>
              )}
              <button onClick={()=>setShowCounter(!showCounter)} className={`btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={18}/></button>
-             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={18}/></button>
-             <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={18}/></button>
+             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary" title="プロジェクト読込"><FolderOpen size={18}/></button>
+             <button onClick={() => setShowExportModal(true)} className="btn-secondary" title="エクスポート"><Download size={18}/></button>
+             <button onClick={() => setShowHelp(true)} className="btn-secondary" title="ヘルプ"><Sparkles size={18}/></button>
              <button onClick={()=>saveToServer()} className="btn-primary"><Save size={18}/> 保存</button>
           </div>
         </header>
@@ -1261,6 +1446,9 @@ export default function App() {
           onClose={() => setEditModal(null)}
         />
       )}
+
+      {/* ヘルプモーダル（初心者ガイド） */}
+      <HelpModal show={showHelp} onClose={() => setShowHelp(false)} />
 
       {/* グローバルローディングUI */}
       {isLoading && (
