@@ -10,43 +10,42 @@ import {
   Download, FileText, Image as ImageIcon, Type, Search, 
   Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
-  MousePointer2, CheckSquare, Link, List, Eye, EyeOff, AlertTriangle,
-  AlignStartVertical, AlignCenterHorizontal, RotateCw
+  MousePointer2, CheckSquare, Link, List, AlertTriangle,
+  AlignStartVertical, AlignCenterHorizontal, RotateCw, Music
 } from 'lucide-react';
 
-// --- 1. SVG画像の自動読み込み & 解析 ---
+// --- 1. SVG画像の自動読み込み ---
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 
 const parseSvgStructure = () => {
   const structure = {};
   const flatList = [];
-
   Object.keys(svgModules).forEach((path) => {
     const parts = path.split('/');
     const fileName = parts.pop().replace('.svg', '');
     const folderName = parts.pop();
     const src = svgModules[path];
-
-    // 階層データ (サイドバー用)
     if (!structure[folderName]) structure[folderName] = [];
     structure[folderName].push({ name: decodeURIComponent(fileName), src });
-
-    // 検索用フラットデータ
-    flatList.push({ 
-      name: decodeURIComponent(fileName), 
-      folder: folderName, 
-      src 
-    });
+    flatList.push({ name: decodeURIComponent(fileName), folder: folderName, src });
   });
   return { structure, flatList };
 };
 
-// --- 2. アイテムコンポーネント ---
+// --- 2. 背景画像コンポーネント (修正版) ---
+// useImageフックを直接使うと再レンダリングで不安定になることがあるため、安定化
+const BackgroundImage = ({ src }) => {
+  const [image] = useImage(src);
+  if (!image) return null;
+  // A4サイズ (1189x841) にフィットさせる、あるいはそのまま表示
+  return <KonvaImage image={image} width={1189} height={841} opacity={0.4} listening={false} />;
+};
+
+// --- 3. アイテムコンポーネント ---
 const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
-  // アスペクト比維持のリサイズ計算
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
     const maxSize = 80;
@@ -59,6 +58,11 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
     if (data.type === 'text') {
       const text = prompt("テキスト編集:", data.text);
       if (text !== null) onChange({ ...data, text });
+    } else {
+      // 画像にもラベルを追加/編集できる機能
+      const currentLabel = data.label || "";
+      const newLabel = prompt("ラベルを入力 (空欄で削除):", currentLabel);
+      if (newLabel !== null) onChange({ ...data, label: newLabel });
     }
   };
 
@@ -79,8 +83,18 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
       }}
     >
       {data.type === 'image' ? (
-        img ? <KonvaImage image={img} width={width} height={height} offsetX={width/2} offsetY={height/2} /> 
-            : <Rect width={40} height={40} fill="#f0f0f0" stroke="#ccc" offsetX={20} offsetY={20} />
+        <>
+          {img ? <KonvaImage image={img} width={width} height={height} offsetX={width/2} offsetY={height/2} /> 
+               : <Rect width={40} height={40} fill="#f0f0f0" stroke="#ccc" offsetX={20} offsetY={20} />}
+          {/* 楽器名ラベル (存在する場合) */}
+          {data.label && (
+            <KonvaText 
+              text={data.label} fontSize={14} fill="blue" fontStyle="bold"
+              offsetX={(data.label.length * 7) / 2} offsetY={-height/2 - 5}
+              stroke="white" strokeWidth={0.5}
+            />
+          )}
+        </>
       ) : (
         <KonvaText text={data.text} fontSize={20} fill="#333" fontFamily="sans-serif" offsetX={data.text.length*5} offsetY={10} />
       )}
@@ -104,28 +118,25 @@ export default function App() {
   const [showLoadModal, setShowLoadModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showCounter, setShowCounter] = useState(false);
+  const [showPresetMenu, setShowPresetMenu] = useState(false); // プリセットメニュー用
   
   const [projectsList, setProjectsList] = useState([]);
   const [copied, setCopied] = useState(false);
   const [clipboard, setClipboard] = useState([]);
 
-  // アセット解析
   const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
   const stageRef = useRef(null);
   const transformerRef = useRef(null);
 
-  // --- 初期化: URLパラメータ ---
+  // --- 初期化 ---
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlId = params.get('id');
-    if (urlId) {
-      loadFromServer(urlId);
-    } else {
-      fetchProjectList();
-    }
+    if (urlId) loadFromServer(urlId);
+    else fetchProjectList();
   }, []);
 
-  // --- 選択 & Transformer ---
+  // --- Transformer制御 ---
   useEffect(() => {
     if (transformerRef.current && stageRef.current) {
       const nodes = selectedIds.map(id => stageRef.current.findOne('#' + id)).filter(n => n);
@@ -134,7 +145,7 @@ export default function App() {
     }
   }, [selectedIds, elements]);
 
-  // --- 範囲選択 (ドラッグ) ---
+  // --- 範囲選択 ---
   const handleStageMouseDown = (e) => {
     if (e.target !== e.target.getStage()) return;
     if (!multiSelectMode) setSelectedIds([]);
@@ -161,8 +172,7 @@ export default function App() {
       ).map(el => el.id);
       
       if (multiSelectMode) {
-        const unique = Array.from(new Set([...selectedIds, ...newSelected]));
-        setSelectedIds(unique);
+        setSelectedIds(Array.from(new Set([...selectedIds, ...newSelected])));
       } else {
         setSelectedIds(newSelected);
       }
@@ -179,24 +189,20 @@ export default function App() {
     }
   };
 
-  // --- ★復元: 整列・回転機能 ---
+  // --- 整列・回転 ---
   const alignSelected = (type) => {
     if (selectedIds.length < 2) return;
     const targets = elements.filter(el => selectedIds.includes(el.id));
-    
     if (type === 'top') {
       const minY = Math.min(...targets.map(el => el.y));
       setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, y: minY } : el));
     } else if (type === 'distributeX') {
-      // 左から右へソート
       const sorted = [...targets].sort((a, b) => a.x - b.x);
       const minX = sorted[0].x;
       const maxX = sorted[sorted.length - 1].x;
       const gap = (maxX - minX) / (sorted.length - 1);
-      
       const newMap = new Map();
       sorted.forEach((el, i) => newMap.set(el.id, minX + gap * i));
-      
       setElements(prev => prev.map(el => newMap.has(el.id) ? { ...el, x: newMap.get(el.id) } : el));
     }
   };
@@ -205,49 +211,96 @@ export default function App() {
     setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, rotation: (el.rotation || 0) + 45 } : el));
   };
 
-  // --- スマートアセット検索 (プリセット用) ---
+  // --- ★スマートアセット検索 ---
   const findBestAsset = (keywords) => {
+    // まずキーワードを含むものを全検索
     let candidates = allAssets.filter(asset => 
       keywords.some(k => asset.name.includes(k))
     );
-    // "上" (Top view) を含むものを優先
+    // "上" (Top view) を含むものを最優先
     const topView = candidates.find(c => c.name.includes('上'));
     if (topView) return topView.src;
-    // なければ最初の候補
+    // なければ "A" を含むもの
+    const typeA = candidates.find(c => c.name.includes('A'));
+    if (typeA) return typeA.src;
+    // なければ最初に見つかったもの
     return candidates.length > 0 ? candidates[0].src : null;
   };
 
-  // --- プリセット: 弦楽四重奏 ---
-  const applySmartQuartet = () => {
-    const centerX = 595, centerY = 600;
-    
-    // リスト内のファイル名に合わせて検索
+  // --- ★プリセットロジック群 ---
+  const addItemsByPreset = (type) => {
     const chairSrc = findBestAsset(['椅子A上', '椅子', 'chair']);
     const standSrc = findBestAsset(['譜面台A', '譜面台', 'stand']);
+    
+    // アイコンが見つからない場合のフォールバック（椅子は必須）
+    if (!chairSrc && !confirm("椅子の画像が見つかりません。続行しますか？")) return;
 
-    if (!chairSrc) {
-      if(!confirm("「椅子」の画像が見つかりません。続行しますか？")) return;
+    const centerX = 595, centerY = 650;
+    const newEls = [];
+
+    if (type === 'quartet') {
+      // 弦楽四重奏
+      const angles = [210, 240, 300, 330];
+      const labels = ['1st Vn', '2nd Vn', 'Vla', 'Vc'];
+      angles.forEach((deg, i) => {
+        const rad = deg * (Math.PI / 180);
+        newEls.push({ id: uuidv4(), type:'image', name:'椅子', label:labels[i], src:chairSrc, x:centerX+150*Math.cos(rad), y:centerY+150*Math.sin(rad), rotation:deg+90 });
+        if(standSrc) newEls.push({ id: uuidv4(), type:'image', name:'譜面台', src:standSrc, x:centerX+100*Math.cos(rad), y:centerY+100*Math.sin(rad), rotation:deg+90 });
+      });
+    } 
+    else if (type === 'orchestra') {
+      // オーケストラ (簡易2管)
+      // 弦5部
+      const strings = [
+        {name:'1st Vn', start:190, end:260, r:250, count:6},
+        {name:'2nd Vn', start:190, end:260, r:330, count:5},
+        {name:'Vla', start:280, end:350, r:330, count:4},
+        {name:'Vc', start:280, end:350, r:250, count:4},
+        {name:'Cb', start:290, end:340, r:420, count:3},
+      ];
+      strings.forEach(sec => {
+        const step = (sec.end - sec.start) / (sec.count-1 || 1);
+        for(let i=0; i<sec.count; i++) {
+          const deg = sec.start + step*i;
+          const rad = deg * (Math.PI / 180);
+          newEls.push({ id: uuidv4(), type:'image', name:'椅子', label:sec.name, src:chairSrc, x:centerX+sec.r*Math.cos(rad), y:centerY+sec.r*Math.sin(rad), rotation:deg+90 });
+        }
+      });
+      // 木管 (Fl/Ob, Cl/Fg)
+      for(let i=0; i<4; i++) { // 1列目
+        const x = centerX - 90 + i*60;
+        newEls.push({ id:uuidv4(), type:'image', name:'椅子', label:'WW1', src:chairSrc, x:x, y:centerY-100, rotation:0 });
+      }
+      for(let i=0; i<4; i++) { // 2列目
+        const x = centerX - 90 + i*60;
+        newEls.push({ id:uuidv4(), type:'image', name:'椅子', label:'WW2', src:chairSrc, x:x, y:centerY-160, rotation:0 });
+      }
+    }
+    else if (type === 'bigband') {
+      // ビッグバンド (雛壇イメージ)
+      const rows = [
+        {name:'Sax', y:centerY-100, count:5},
+        {name:'Trb', y:centerY-180, count:4},
+        {name:'Trp', y:centerY-260, count:4},
+      ];
+      rows.forEach(row => {
+        const startX = centerX - ((row.count-1)*40);
+        for(let i=0; i<row.count; i++) {
+          newEls.push({ id:uuidv4(), type:'image', name:'椅子', label:row.name, src:chairSrc, x:startX + i*80, y:row.y, rotation:0 });
+          if(standSrc) newEls.push({ id:uuidv4(), type:'image', name:'譜面台', src:standSrc, x:startX + i*80, y:row.y+40, rotation:0 });
+        }
+      });
+      // リズム隊 (Dr, Pf, Ba, Gt) - 左側と右側に
+      const rhythm = ['Dr', 'Pf', 'Ba', 'Gt'];
+      rhythm.forEach((inst, i) => {
+        const isLeft = i < 2;
+        const x = isLeft ? centerX - 300 - (i*80) : centerX + 300 + ((i-2)*80);
+        newEls.push({ id:uuidv4(), type:'image', name:'椅子', label:inst, src:chairSrc, x:x, y:centerY-50, rotation: isLeft?90:-90 });
+      });
     }
 
-    const newEls = [];
-    const angles = [210, 240, 300, 330]; 
-    angles.forEach(deg => {
-      const rad = deg * (Math.PI / 180);
-      const rot = deg + 90;
-      // 椅子
-      newEls.push({ 
-        id: uuidv4(), type: 'image', name: '椅子', src: chairSrc, 
-        x: centerX + 150 * Math.cos(rad), y: centerY + 150 * Math.sin(rad), rotation: rot 
-      });
-      // 譜面台
-      if (standSrc) {
-        newEls.push({ 
-          id: uuidv4(), type: 'image', name: '譜面台', src: standSrc, 
-          x: centerX + 100 * Math.cos(rad), y: centerY + 100 * Math.sin(rad), rotation: rot 
-        });
-      }
-    });
-    setElements([...elements, ...newEls]);
+    setElements(prev => [...prev, ...newEls]);
+    setShowPresetMenu(false);
     setShowMobileMenu(false);
   };
 
@@ -298,7 +351,7 @@ export default function App() {
 
   const getItemCounts = () => {
     return elements.reduce((acc, el) => {
-      const key = el.name || (el.type === 'text' ? 'テキスト' : '不明');
+      const key = el.label ? `${el.name}(${el.label})` : (el.name || (el.type === 'text' ? 'テキスト' : '不明'));
       acc[key] = (acc[key] || 0) + 1;
       return acc;
     }, {});
@@ -318,7 +371,6 @@ export default function App() {
         const slide = pptx.addSlide();
         const pxToInch = 0.010416;
         slide.addText(projectName, { x:0.2, y:0.2, fontSize:18 });
-        // 白背景 (A4)
         slide.addShape(pptx.ShapeType.rect, { x:0, y:0, w:11.69, h:8.27, fill:'FFFFFF' });
 
         elements.forEach(el => {
@@ -327,7 +379,10 @@ export default function App() {
            const finalW = baseW * scaleX * pxToInch; const finalH = baseH * scaleY * pxToInch;
            const finalX = (el.x * pxToInch) - (finalW/2); const finalY = (el.y * pxToInch) - (finalH/2);
            
-           if(el.type === 'image') slide.addImage({ path: el.src, x: finalX, y: finalY, w: finalW, h: finalH, rotate: el.rotation||0 });
+           if(el.type === 'image') {
+             slide.addImage({ path: el.src, x: finalX, y: finalY, w: finalW, h: finalH, rotate: el.rotation||0 });
+             if(el.label) slide.addText(el.label, { x: finalX, y: finalY-0.2, fontSize:10, color:'0000FF' });
+           }
            else slide.addText(el.text, { x: finalX, y: finalY, fontSize: 12, rotate:el.rotation||0, color:'000000' });
         });
         pptx.writeFile({ fileName: `${fileName}.pptx` });
@@ -403,10 +458,19 @@ export default function App() {
           className="py-3 bg-indigo-50 text-indigo-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-100 transition">
           <Type size={16}/> 文字追加
         </button>
-        <button onClick={applySmartQuartet} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-200 transition">
-          <Users size={16}/> 弦楽四重奏
+        <button onClick={() => setShowPresetMenu(!showPresetMenu)} className="py-3 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-slate-200 transition">
+          <Music size={16}/> プリセット配置
         </button>
       </div>
+
+      {showPresetMenu && (
+        <div className="bg-slate-50 p-2 rounded-xl space-y-2 border">
+          <button onClick={()=>addItemsByPreset('quartet')} className="w-full text-left p-2 text-xs font-bold hover:bg-white rounded">🎻 弦楽四重奏</button>
+          <button onClick={()=>addItemsByPreset('orchestra')} className="w-full text-left p-2 text-xs font-bold hover:bg-white rounded">🎻 オーケストラ(2管)</button>
+          <button onClick={()=>addItemsByPreset('bigband')} className="w-full text-left p-2 text-xs font-bold hover:bg-white rounded">🎷 ビッグバンド</button>
+        </div>
+      )}
+
       {Object.entries(assets).map(([folder, items]) => (
         <details key={folder} className="group" open={false}>
           <summary className="flex items-center justify-between cursor-pointer p-3 hover:bg-slate-50 rounded-lg font-bold text-xs text-slate-500 uppercase tracking-widest transition">
@@ -446,7 +510,7 @@ export default function App() {
         <header className="h-14 bg-white/90 backdrop-blur-md border-b px-4 flex items-center justify-between z-10 shrink-0">
           <div className="flex items-center gap-2 overflow-hidden flex-1">
              <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-24 md:w-48 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs shrink-0 max-w-[200px]">
+             <div className="flex items-center gap-1 bg-slate-100 px-2 py-1 rounded-full border border-slate-200 text-xs shrink-0 max-w-[150px] md:max-w-[200px]">
                <span className="font-mono text-slate-500 hidden md:inline">ID:</span>
                <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none cursor-default truncate" />
              </div>
@@ -467,7 +531,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* 備品カウンター */}
+        {/* 備品カウンター (表示/非表示切り替え) */}
         {showCounter && (
           <div className="absolute top-16 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in fade-in zoom-in-95">
             <div className="flex justify-between items-center mb-2">
@@ -501,7 +565,7 @@ export default function App() {
                  <Rect x={0} y={0} width={1189} height={841} fill="white" listening={false} shadowColor="black" shadowBlur={10} shadowOpacity={0.1}/>
                  
                  {/* 背景画像 & グリッド */}
-                 {bgImage && <KonvaImage image={useImage(bgImage)[0]} width={1189} height={841} opacity={0.5}/>}
+                 {bgImage && <BackgroundImage src={bgImage} />}
                  {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,841]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,1189,i*50]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  
