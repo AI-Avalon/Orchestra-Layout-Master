@@ -542,7 +542,6 @@ export default function App() {
   const [editModal, setEditModal] = useState(null);
   const [showHelp, setShowHelp] = useState(false);
 
-  const [projectsList, setProjectsList] = useState([]);
   const [svgManifest, setSvgManifest] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -596,22 +595,41 @@ export default function App() {
     }
   };
 
-  // --- スマートアセット検索 (ファイル名からアイテムを特定) ---
+  // --- スマートアセット検索 (ファイル名からアイテムを特定) - 改善版 ---
   const findBestAsset = (keywords) => {
-    // 1. キーワードを含むファイルをフィルタ
-    let candidates = allAssets.filter(asset => 
-      keywords.some(k => asset.name.includes(k) || asset.folder.includes(k))
-    );
-    // 2. 「上」「Top」が含まれるもの（平面図用）を優先
-    const topView = candidates.find(c => c.name.includes('上') || c.name.includes('top'));
-    if (topView) return topView.src;
+    if (!allAssets || allAssets.length === 0) return null;
     
-    // 3. なければ「A」タイプ
-    const typeA = candidates.find(c => c.name.includes('A'));
-    if (typeA) return typeA.src;
+    // 1. 完全一致を最優先
+    for (const keyword of keywords) {
+      const exactMatch = allAssets.find(asset => asset.name === keyword);
+      if (exactMatch) {
+        console.log(`✅ 完全一致: ${keyword} -> ${exactMatch.src}`);
+        return exactMatch.src;
+      }
+    }
+    
+    // 2. キーワードを含むファイルをフィルタ
+    let candidates = allAssets.filter(asset => 
+      keywords.some(k => asset.name.includes(k))
+    );
+    
+    if (candidates.length === 0) {
+      console.warn(`⚠️ 該当なし: ${keywords.join(', ')}`);
+      return null;
+    }
+    
+    // 3. キーワードの順序で優先度付け（最初のキーワードを含むものを優先）
+    for (const keyword of keywords) {
+      const match = candidates.find(c => c.name.includes(keyword));
+      if (match) {
+        console.log(`✅ 部分一致: ${keyword} -> ${match.src}`);
+        return match.src;
+      }
+    }
 
     // 4. なければ最初の候補
-    return candidates.length > 0 ? candidates[0].src : null;
+    console.log(`ℹ️ 最初の候補: ${candidates[0].src}`);
+    return candidates[0].src;
   };
 
   /**
@@ -624,30 +642,57 @@ export default function App() {
     const cy = A4_HEIGHT * 0.72; // 少し下寄りを基準
     const newEls = [];
 
-    // アセット画像の取得
-    const chairSrc = findBestAsset(['椅子A上', '椅子丸', '椅子', 'chair']);
-    const standSrc = findBestAsset(['譜面台A', '譜面台', 'stand']);
-    const pianoSrc = findBestAsset(['グランドピアノ', 'piano']);
-    const timpSrc  = findBestAsset(['ティンパニ', 'timpani']);
-    const bassSrc  = findBestAsset(['コントラバス', 'bass']);
+    // アセット画像の取得(必須:椅子と譜面台) - 実際のファイル名に修正
+    const chairSrc = findBestAsset(['椅子A上', '椅子丸A上', '椅子パイプA上']) || '/svg/人間・譜面台・椅子/椅子A上.svg';
+    const standSrc = findBestAsset(['譜面台A', '譜面台B', '譜面台C']) || '/svg/人間・譜面台・椅子/譜面台A.svg';
+    const pianoSrc = findBestAsset(['グランドピアノ上', 'グランドピアノ横上', 'グランドピアノ横前']);
+    const timpSrc  = findBestAsset(['ティンパニ上', 'ティンパニ横', 'ティンパニ']);
+    const bassSrc  = findBestAsset(['コントラバス上', 'コントラバス横', 'コントラバス']);
+    
+    // デバッグ: 実際に読み込まれるパスを確認
+    console.log('🪑 椅子:', chairSrc);
+    console.log('🎼 譜面台:', standSrc);
+    console.log('🎹 ピアノ:', pianoSrc);
 
-    // 配置ヘルパー
-    const add = (name, x, y, rot, src, label='') => {
+    // 配置ヘルパー(椅子と譜面台を確実に配置)
+    const addPlayer = (label, x, y, rot=0, needStand=true, spacing=45) => {
+      // 椅子を配置
       newEls.push({
         id: uuidv4(),
-        type: src ? 'image' : 'shape',
-        shapeType: 'rect', // 画像がない場合は四角形
+        type: 'image',
+        src: chairSrc,
+        label: label,
+        x, y, rotation: rot, scaleX: 1, scaleY: 1, opacity: 1, locked: false
+      });
+      // 譜面台を前方に配置
+      if (needStand && standSrc) {
+        const rad = rot * Math.PI / 180;
+        const standX = x - spacing * Math.cos(rad);
+        const standY = y - spacing * Math.sin(rad) * 0.7; // 楕円補正
+        newEls.push({
+          id: uuidv4(),
+          type: 'image',
+          src: standSrc,
+          label: `${label}譜面台`,
+          x: standX, y: standY, rotation: rot, scaleX: 1, scaleY: 1, opacity: 1, locked: false
+        });
+      }
+    };
+
+    // 特殊楽器配置(ピアノ、打楽器など)
+    const addSpecial = (name, x, y, rot, src, label='') => {
+      if (!src) return; // srcが無い場合はスキップ
+      newEls.push({
+        id: uuidv4(),
+        type: 'image',
         src: src,
-        color: '#cbd5e1',
-        text: src ? null : name,
         label: label || name,
-        x, y, rotation: rot, scaleX: 1, scaleY: 1
+        x, y, rotation: rot, scaleX: 1, scaleY: 1, opacity: 1, locked: false
       });
     };
 
     if (type === 'quartet') {
       // --- 弦楽四重奏 (美しい扇形配置) ---
-      // 奏者同士がアイコンタクトを取れるよう、深めのカーブで配置
       const config = [
         {label: '1st Vn', angle: 200}, 
         {label: '2nd Vn', angle: 230},
@@ -658,21 +703,19 @@ export default function App() {
         const rad = c.angle * Math.PI / 180;
         const radius = 200;
         const x = cx + radius * Math.cos(rad);
-        const y = cy + radius * Math.sin(rad) * 0.7; // 楕円補正
-        add(c.label, x, y, c.angle+90, chairSrc, c.label);
-        // 譜面台は少し前へ
-        if(standSrc) add('譜面台', x - 40*Math.cos(rad), y - 40*Math.sin(rad), c.angle+90, standSrc);
+        const y = cy + radius * Math.sin(rad) * 0.7;
+        addPlayer(c.label, x, y, c.angle+90, true, 40);
       });
     } 
     else if (type === 'orchestra') {
       // --- フルオーケストラ (2管編成) ---
       // 弦楽器 (5部)
       const strings = [
-        {name:'1st Vn', r:280, s:165, e:225, c:8}, // 外側
-        {name:'2nd Vn', r:380, s:165, e:225, c:6},
-        {name:'Va',     r:380, s:315, e:375, c:6},
-        {name:'Vc',     r:280, s:315, e:375, c:6},
-        {name:'Cb',     r:480, s:300, e:360, c:4, src:bassSrc} // コントラバスは後ろ
+        {name:'1st Vn', r:280, s:165, e:225, c:8, num:1}, 
+        {name:'2nd Vn', r:380, s:165, e:225, c:6, num:1},
+        {name:'Va',     r:380, s:315, e:375, c:6, num:1},
+        {name:'Vc',     r:280, s:315, e:375, c:6, num:1},
+        {name:'Cb',     r:480, s:300, e:360, c:4, num:1, isSpecial:true}
       ];
       strings.forEach(sec => {
         const step = (sec.e - sec.s) / (sec.c - 1);
@@ -681,38 +724,49 @@ export default function App() {
           const rad = deg * Math.PI / 180;
           const x = cx + sec.r * Math.cos(rad);
           const y = cy + sec.r * Math.sin(rad) * 0.7;
-          add(sec.name, x, y, deg+90, sec.src || chairSrc, sec.name);
-          // プルトごとの譜面台 (2人で1つ)
-          if(standSrc && i % 2 === 0 && !sec.src) {
-            add('譜面台', x - 35*Math.cos(rad), y - 35*Math.sin(rad), deg+90, standSrc);
+          const rot = deg + 90;
+          const label = `${sec.name}${sec.num + i}`;
+          
+          if (sec.isSpecial && bassSrc) {
+            // コントラバスは専用アイコン
+            addSpecial(sec.name, x, y, rot, bassSrc, label);
+          } else {
+            // 椅子+譜面台セット (プルトは2人で1つ)
+            addPlayer(label, x, y, rot, i % 2 === 0, 40);
           }
         }
       });
 
       // 木管 (ひな壇)
       const woodwinds = [
-        {names:['Fl','Fl','Ob','Ob'], y:cy-160},
-        {names:['Cl','Cl','Fg','Fg'], y:cy-230}
+        {names:['Fl1','Fl2','Ob1','Ob2'], y:cy-160},
+        {names:['Cl1','Cl2','Fg1','Fg2'], y:cy-230}
       ];
       woodwinds.forEach(row => {
         row.names.forEach((inst, i) => {
-          const x = cx - 120 + i * 80; // 間隔を広めに
-          add(inst, x, row.y, 0, chairSrc, inst);
-          if(standSrc) add('譜面台', x, row.y+40, 0, standSrc);
+          const x = cx - 120 + i * 80;
+          addPlayer(inst, x, row.y, 0, true, 45);
         });
       });
 
       // 金管
-      for(let i=0; i<4; i++) add('Hr', cx - 180 - i*60, cy-300, 15, chairSrc, 'Hr');
-      for(let i=0; i<3; i++) add('Trp', cx + 100 + i*70, cy-300, -15, chairSrc, 'Trp');
-      for(let i=0; i<3; i++) add('Trb', cx + 100 + i*70, cy-370, -15, chairSrc, 'Trb');
-      add('Tuba', cx + 320, cy-370, -20, chairSrc, 'Tuba');
+      for(let i=0; i<4; i++) addPlayer(`Hr${i+1}`, cx - 180 - i*60, cy-300, 15, true, 45);
+      for(let i=0; i<3; i++) addPlayer(`Trp${i+1}`, cx + 100 + i*70, cy-300, -15, true, 45);
+      for(let i=0; i<3; i++) addPlayer(`Trb${i+1}`, cx + 100 + i*70, cy-370, -15, true, 45);
+      addPlayer('Tuba', cx + 320, cy-370, -20, true, 45);
 
       // 打楽器
-      if(timpSrc) add('Timp', cx - 250, cy-380, 20, timpSrc, 'Timp');
+      if(timpSrc) addSpecial('Timp', cx - 250, cy-380, 20, timpSrc, 'Timpani');
       
-      // 指揮者
-      add('Cond', cx, cy+100, 0, null, 'Conductor');
+      // 指揮者台 (人ではなく指揮者台)
+      newEls.push({
+        id: uuidv4(),
+        type: 'shape',
+        shapeType: 'rect',
+        color: '#94a3b8',
+        label: '指揮者',
+        x: cx, y: cy+100, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false
+      });
     }
     else if (type === 'bigband') {
       // --- ビッグバンド (典型的なひな壇配置) ---
@@ -722,30 +776,36 @@ export default function App() {
         {y: cy-210, count:4, name:'Trp'}
       ];
       rows.forEach(r => {
-        const startX = cx - ((r.count-1) * 50); // 中央揃え計算
+        const startX = cx - ((r.count-1) * 50);
         for(let i=0; i<r.count; i++){
-          add(r.name, startX + i*100, r.y, 0, chairSrc, r.name);
-          if(standSrc) add('譜面台', startX + i*100, r.y+40, 0, standSrc);
+          addPlayer(`${r.name}${i+1}`, startX + i*100, r.y, 0, true, 45);
         }
       });
       // リズム隊
-      if(pianoSrc) add('Pf', cx - 450, cy, -15, pianoSrc, 'Pf');
-      add('Dr', cx + 350, cy - 80, 0, null, 'Drums'); // ドラム
-      add('Bass', cx + 450, cy, -20, chairSrc, 'Bass');
-      add('Gt', cx - 350, cy + 50, 20, chairSrc, 'Gt');
+      if(pianoSrc) addSpecial('Piano', cx - 450, cy, -15, pianoSrc, 'Piano');
+      // ドラムセット (図形で表現)
+      newEls.push({
+        id: uuidv4(),
+        type: 'shape',
+        shapeType: 'circle',
+        color: '#64748b',
+        label: 'Drums',
+        x: cx + 350, y: cy - 80, rotation: 0, scaleX: 2, scaleY: 2, opacity: 1, locked: false
+      });
+      addPlayer('Bass', cx + 450, cy, -20, false, 0);
+      addPlayer('Guitar', cx - 350, cy + 50, 20, true, 45);
     }
     else if (type === 'chamber') {
       // --- 室内楽アンサンブル (木管五重奏) ---
       const positions = [
-        {label: 'Fl', x: cx - 200, y: cy - 100},
-        {label: 'Ob', x: cx - 100, y: cy - 120},
-        {label: 'Cl', x: cx, y: cy - 100},
-        {label: 'Hr', x: cx + 100, y: cy - 80},
-        {label: 'Fg', x: cx + 200, y: cy - 100}
+        {label: 'Flute', x: cx - 200, y: cy - 100},
+        {label: 'Oboe', x: cx - 100, y: cy - 120},
+        {label: 'Clarinet', x: cx, y: cy - 100},
+        {label: 'Horn', x: cx + 100, y: cy - 80},
+        {label: 'Bassoon', x: cx + 200, y: cy - 100}
       ];
       positions.forEach(p => {
-        add(p.label, p.x, p.y, 0, chairSrc, p.label);
-        if(standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+        addPlayer(p.label, p.x, p.y, 0, true, 45);
       });
     }
     else if (type === 'choir') {
@@ -759,40 +819,50 @@ export default function App() {
       rows.forEach((row, rowIdx) => {
         const startX = cx - ((row.parts.length - 1) * 40);
         row.parts.forEach((part, i) => {
-          add(part, startX + i * 80, row.y, 0, chairSrc, `${row.label} ${i+1}`);
+          // 合唱は譜面台不要の場合が多いので、椅子のみ
+          addPlayer(`${row.label}${i+1}`, startX + i * 80, row.y, 0, false, 0);
         });
       });
-      // 指揮者
-      add('Cond', cx, cy + 80, 0, null, 'Conductor');
+      // 指揮者台
+      newEls.push({
+        id: uuidv4(),
+        type: 'shape',
+        shapeType: 'rect',
+        color: '#94a3b8',
+        label: '指揮者',
+        x: cx, y: cy + 80, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false
+      });
       // ピアノ伴奏
-      if(pianoSrc) add('Pf', cx - 400, cy - 50, -10, pianoSrc, 'Piano');
+      if(pianoSrc) addSpecial('Piano', cx - 400, cy - 50, -10, pianoSrc, 'Piano');
     }
     else if (type === 'jazz') {
       // --- ジャズコンボ (5人編成) ---
-      const positions = [
-        {label: 'Trp', x: cx - 200, y: cy - 80},
-        {label: 'Sax', x: cx - 80, y: cy - 100},
-        {label: 'Pf', x: cx + 150, y: cy - 120, src: pianoSrc},
-        {label: 'Bass', x: cx + 300, y: cy - 50, src: bassSrc},
-        {label: 'Dr', x: cx - 300, y: cy + 50}
-      ];
-      positions.forEach(p => {
-        add(p.label, p.x, p.y, 0, p.src || chairSrc, p.label);
-        if(!p.src && standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+      addPlayer('Trumpet', cx - 200, cy - 80, 0, true, 45);
+      addPlayer('Sax', cx - 80, cy - 100, 0, true, 45);
+      if(pianoSrc) addSpecial('Piano', cx + 150, cy - 120, 0, pianoSrc, 'Piano');
+      if(bassSrc) addSpecial('Bass', cx + 300, cy - 50, 0, bassSrc, 'Bass');
+      else addPlayer('Bass', cx + 300, cy - 50, 0, false, 0);
+      // ドラムセット
+      newEls.push({
+        id: uuidv4(),
+        type: 'shape',
+        shapeType: 'circle',
+        color: '#64748b',
+        label: 'Drums',
+        x: cx - 300, y: cy + 50, rotation: 0, scaleX: 2, scaleY: 2, opacity: 1, locked: false
       });
     }
     else if (type === 'brass') {
       // --- 金管五重奏 ---
       const positions = [
-        {label: 'Trp 1', x: cx - 150, y: cy - 100},
-        {label: 'Trp 2', x: cx - 50, y: cy - 120},
-        {label: 'Hr', x: cx + 50, y: cy - 100},
-        {label: 'Trb', x: cx + 150, y: cy - 80},
+        {label: 'Trumpet 1', x: cx - 150, y: cy - 100},
+        {label: 'Trumpet 2', x: cx - 50, y: cy - 120},
+        {label: 'Horn', x: cx + 50, y: cy - 100},
+        {label: 'Trombone', x: cx + 150, y: cy - 80},
         {label: 'Tuba', x: cx + 250, y: cy - 60}
       ];
       positions.forEach(p => {
-        add(p.label, p.x, p.y, 0, chairSrc, p.label);
-        if(standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+        addPlayer(p.label, p.x, p.y, 0, true, 45);
       });
     }
 
@@ -862,11 +932,10 @@ export default function App() {
       }, 15000); // 15秒タイムアウト
 
       if (res.ok) {
-        if (!silent) setMsg({type:'success', text:`保存しました (ID: ${currentId})`});
+        if (!silent) setMsg({type:'success', text:`✅ 保存しました！\nID: ${currentId}`});
         // URLを更新
         const newUrl = `${window.location.pathname}?id=${currentId}`;
         window.history.pushState({}, '', newUrl);
-        fetchProjectList(); // リスト更新
         return true;
       } else {
         const err = await res.json();
@@ -920,59 +989,65 @@ export default function App() {
     }
   };
 
-  const fetchProjectList = async () => {
-    try {
-      const res = await fetchWithTimeout('/api/list', {}, 10000);
-      if (res.ok) {
-        const data = await res.json();
-        setProjectsList(Array.isArray(data) ? data : []);
-      } else {
-        console.error('Failed to fetch project list');
-        setProjectsList([]);
-      }
-    } catch (e) {
-      console.error('Project list error:', e);
-      setProjectsList([]);
+  // リセット機能 (キャンバスを完全にクリア)
+  const handleReset = () => {
+    if (confirm('⚠️ 全てのアイテムと背景をクリアします。\n保存していないデータは失われます。\n\n本当にリセットしますか？')) {
+      setElements([]);
+      setBgImage(null);
+      setBgOpacity(0.4);
+      setSelectedIds([]);
+      setHistory([[]]);
+      setHistoryIndex(0);
+      setMsg({type:'success', text:'キャンバスをリセットしました'});
     }
   };
 
-  // ファイル読込 (画像/PDFの分岐)
+  // ファイル読込 (画像/PDFの分岐) - エラーハンドリング強化版
   const handleFileImport = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    // ファイルサイズチェック (10MB制限)
-    if (file.size > 10 * 1024 * 1024) {
-      setMsg({type:'error', text:'ファイルサイズが10MBを超えています'});
+    // ファイルサイズチェック (15MB制限に拡大)
+    if (file.size > 15 * 1024 * 1024) {
+      setMsg({type:'error', text:'ファイルサイズが15MBを超えています'});
+      e.target.value = ''; // リセット
       return;
     }
 
     // ファイル形式チェック
-    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isImage = file.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(file.name);
+    
+    if (!isPdf && !isImage) {
       setMsg({type:'error', text:'対応していないファイル形式です (画像またはPDFのみ)'});
+      e.target.value = '';
       return;
     }
 
     setIsLoading(true);
-    setMsg({type:'info', text:'読み込み中...'});
+    setMsg({type:'info', text:'📂 読み込み中...'});
 
     try {
       let dataURL = "";
-      if (file.type === 'application/pdf') {
+      if (isPdf) {
         dataURL = await processPdfData(file);
+        setMsg({type:'success', text:"✅ PDF下絵を読み込みました"});
       } else {
-        dataURL = await processImageData(file);
+        dataURL = await processImageData(file, 1800); // 画質向上のため1800pxに
+        setMsg({type:'success', text:"✅ 画像下絵を読み込みました"});
       }
       setBgImage(dataURL);
-      setMsg({type:'success', text:"下絵を読み込みました"});
+      setBgOpacity(0.4); // デフォルト不透明度
     } catch (err) {
       console.error('File import error:', err);
       setMsg({
         type:'error',
-        text: err.message || "ファイルの読み込みに失敗しました"
+        text: `読込失敗: ${err.message || '不明なエラー'}`
       });
+      setBgImage(null);
     } finally {
       setIsLoading(false);
+      e.target.value = ''; // 次回の同じファイル選択を可能に
     }
   };
 
@@ -1133,7 +1208,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedIds, clipboard, elements, historyIndex]);
 
-  // 整列・回転ツール
+  // 整列・回転ツール (強化版)
   const alignElements = (type) => {
     if (selectedIds.length < 2) return;
     const targets = elements.filter(el => selectedIds.includes(el.id));
@@ -1142,12 +1217,36 @@ export default function App() {
     if (type === 'top') {
       const val = Math.min(...targets.map(e => e.y));
       newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, y: val } : e);
+    } else if (type === 'bottom') {
+      const val = Math.max(...targets.map(e => e.y));
+      newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, y: val } : e);
+    } else if (type === 'left') {
+      const val = Math.min(...targets.map(e => e.x));
+      newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, x: val } : e);
+    } else if (type === 'right') {
+      const val = Math.max(...targets.map(e => e.x));
+      newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, x: val } : e);
+    } else if (type === 'centerH') {
+      // 水平中央揃え
+      const avgX = targets.reduce((sum, e) => sum + e.x, 0) / targets.length;
+      newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, x: avgX } : e);
+    } else if (type === 'centerV') {
+      // 垂直中央揃え
+      const avgY = targets.reduce((sum, e) => sum + e.y, 0) / targets.length;
+      newEls = newEls.map(e => selectedIds.includes(e.id) ? { ...e, y: avgY } : e);
     } else if (type === 'distributeX') {
       const sorted = [...targets].sort((a,b) => a.x - b.x);
       const span = sorted[sorted.length-1].x - sorted[0].x;
       const step = span / (sorted.length - 1);
       sorted.forEach((el, i) => {
         newEls = newEls.map(e => e.id === el.id ? { ...e, x: sorted[0].x + step * i } : e);
+      });
+    } else if (type === 'distributeY') {
+      const sorted = [...targets].sort((a,b) => a.y - b.y);
+      const span = sorted[sorted.length-1].y - sorted[0].y;
+      const step = span / (sorted.length - 1);
+      sorted.forEach((el, i) => {
+        newEls = newEls.map(e => e.id === el.id ? { ...e, y: sorted[0].y + step * i } : e);
       });
     }
     setElements(newEls);
@@ -1272,76 +1371,91 @@ export default function App() {
       {/* メインエリア */}
       <main className="flex-1 flex flex-col relative h-full">
         {/* ヘッダー */}
-        <header className="h-16 bg-white border-b px-4 flex items-center justify-between z-10 shrink-0 shadow-sm">
-          <div className="flex items-center gap-2 overflow-hidden flex-1">
-             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-lg font-bold bg-transparent outline-none w-24 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
-             <div className="flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0" title={`完全ID: ${currentId}`}>
+        <header className="h-14 md:h-16 bg-white border-b px-2 md:px-4 flex items-center justify-between z-10 shrink-0 shadow-sm">
+          <div className="flex items-center gap-1 md:gap-2 overflow-hidden flex-1 min-w-0">
+             <input 
+               value={projectName} 
+               onChange={e=>setProjectName(e.target.value)} 
+               className="text-sm md:text-lg font-bold bg-transparent outline-none w-20 md:w-64 placeholder-slate-300 truncate" 
+               placeholder="プロジェクト名"
+             />
+             <div className="hidden md:flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0" title={`完全ID: ${currentId}`}>
                <span className="font-mono text-slate-500">ID:</span>
                <span className="bg-transparent font-mono font-bold text-slate-800 truncate">{currentId.slice(0, 8)}...</span>
              </div>
-             <button onClick={() => {
-               if (confirm('新しいプロジェクトを開始しますか？\n現在の作業は保存されていません。')) {
-                 setElements([]);
-                 setBgImage(null);
-                 setProjectName('無題のプロジェクト');
-                 setCurrentId(uuidv4());
-                 setHistory([[]]);
-                 setHistoryIndex(0);
-                 setMsg({type:'success', text:'新規プロジェクトを作成しました'});
-               }
-             }} className="hidden md:flex p-2 bg-green-50 text-green-600 rounded-full hover:bg-green-100 transition active:scale-95" title="新規プロジェクト"><Plus size={16}/></button>
-             <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 transition active:scale-95" title="保存して共有"><Link size={16}/></button>
-             {/* 背景不透明度スライダー */}
-             {bgImage && (
-               <div className="hidden md:flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-full border border-slate-200">
-                 <Palette size={16} className="text-slate-500"/>
-                 <input
-                   type="range"
-                   min="0"
-                   max="100"
-                   value={bgOpacity * 100}
-                   onChange={e => setBgOpacity(e.target.value / 100)}
-                   className="w-20"
-                   title="背景不透明度"
-                 />
-                 <span className="text-xs font-mono text-slate-600 w-8">{Math.round(bgOpacity * 100)}%</span>
-                 <button
-                   onClick={() => setBgImage(null)}
-                   className="p-1 hover:bg-slate-200 rounded"
-                   title="背景削除"
-                 >
-                   <X size={14}/>
-                 </button>
-               </div>
-             )}
           </div>
-          <div className="flex items-center gap-1 md:gap-3 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+             {/* PC用詳細メニュー */}
              {selectedIds.length > 0 && (
                <div className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-lg mr-2 animate-in fade-in">
                  <button onClick={()=>alignElements('top')} className="p-1.5 hover:bg-white rounded" title="上揃え"><AlignStartVertical size={18}/></button>
+                 <button onClick={()=>alignElements('centerH')} className="p-1.5 hover:bg-white rounded" title="水平中央揃え"><AlignCenterHorizontal size={18}/></button>
                  <button onClick={()=>alignElements('distributeX')} className="p-1.5 hover:bg-white rounded" title="等間隔"><AlignHorizontalDistributeCenter size={18}/></button>
                  <button onClick={()=>rotateSelected(45)} className="p-1.5 hover:bg-white rounded" title="回転"><RotateCw size={18}/></button>
                  <button onClick={()=>setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,locked:!e.locked}:e))} className="p-1.5 hover:bg-white rounded text-red-500" title="ロック"><Lock size={18}/></button>
                </div>
              )}
-             <button onClick={()=>setShowCounter(!showCounter)} className={`btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={18}/></button>
-             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary" title="プロジェクト読込"><FolderOpen size={18}/></button>
-             <button onClick={() => setShowExportModal(true)} className="btn-secondary" title="エクスポート"><Download size={18}/></button>
-             <button onClick={() => setShowHelp(true)} className="btn-secondary" title="ヘルプ"><Sparkles size={18}/></button>
-             <button onClick={()=>saveToServer()} className="btn-primary"><Save size={18}/> 保存</button>
+             {/* スナップ切り替え */}
+             <button 
+               onClick={()=>setSnapToGrid(!snapToGrid)} 
+               className={`hidden md:flex btn-secondary ${snapToGrid?'bg-indigo-100 text-indigo-600 border-indigo-300':''}`} 
+               title={`グリッドスナップ: ${snapToGrid?'ON':'OFF'}`}
+             >
+               <Grid size={18}/>
+             </button>
+             {/* モバイル用簡略ボタン */}
+             <button onClick={()=>setShowCounter(!showCounter)} className={`md:hidden p-2 rounded-full ${showCounter?'bg-slate-200':'bg-white'} border border-slate-200`} title="備品リスト"><List size={20}/></button>
+             <button onClick={() => setShowExportModal(true)} className="md:hidden p-2 bg-white border border-slate-200 rounded-full" title="エクスポート"><Download size={20}/></button>
+             {/* PC用ボタン群 */}
+             <button onClick={()=>setShowCounter(!showCounter)} className={`hidden md:flex btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={18}/></button>
+             <button onClick={handleReset} className="hidden md:flex btn-secondary text-red-500 hover:bg-red-50" title="リセット"><RefreshCw size={18}/></button>
+             <button onClick={() => setShowLoadModal(true)} className="hidden md:flex btn-secondary" title="プロジェクト読込"><FolderOpen size={18}/></button>
+             <button onClick={() => setShowExportModal(true)} className="hidden md:flex btn-secondary" title="エクスポート"><Download size={18}/></button>
+             <button onClick={() => setShowHelp(true)} className="hidden md:flex btn-secondary" title="ヘルプ"><Sparkles size={18}/></button>
+             <button onClick={()=>saveToServer()} className="btn-primary text-xs md:text-sm px-2 md:px-3"><Save size={16} className="md:w-[18px] md:h-[18px]"/><span className="hidden md:inline"> 保存</span></button>
           </div>
         </header>
 
         {/* 備品カウンター (オーバーレイ) */}
         {showCounter && (
-          <div className="absolute top-20 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in zoom-in-95">
-            <div className="flex justify-between items-center mb-2 border-b pb-1"><h3 className="font-bold text-sm text-slate-600">備品集計</h3><button onClick={()=>setShowCounter(false)}><X size={14}/></button></div>
+          <div className="absolute top-2 md:top-20 right-2 md:right-4 z-40 bg-white/95 backdrop-blur shadow-2xl border border-slate-200 rounded-xl p-3 md:p-4 w-56 md:w-64 max-h-[60vh] overflow-y-auto animate-in zoom-in-95">
+            <div className="flex justify-between items-center mb-2 border-b pb-1"><h3 className="font-bold text-xs md:text-sm text-slate-600">備品集計</h3><button onClick={()=>setShowCounter(false)}><X size={14}/></button></div>
             {Object.entries(elements.reduce((acc, el) => {
               const key = el.label || el.name || (el.type === 'text' ? 'テキスト' : 'アイテム');
               acc[key] = (acc[key] || 0) + 1; return acc;
             }, {})).map(([name, count]) => (
-              <div key={name} className="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0"><span className="truncate w-40">{name}</span><span className="font-bold bg-slate-100 px-2 rounded-full">{count}</span></div>
+              <div key={name} className="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0"><span className="truncate w-32 md:w-40">{name}</span><span className="font-bold bg-slate-100 px-2 rounded-full">{count}</span></div>
             ))}
+          </div>
+        )}
+
+        {/* 背景不透明度コントロール (キャンバス上オーバーレイ) */}
+        {bgImage && (
+          <div className="absolute bottom-2 md:bottom-8 left-2 md:left-8 z-40 bg-white/95 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-3 flex items-center gap-3 animate-in slide-in-from-bottom">
+            <Palette size={18} className="text-slate-500"/>
+            <div className="flex flex-col gap-1">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={bgOpacity * 100}
+                onChange={e => setBgOpacity(e.target.value / 100)}
+                className="w-32 md:w-40"
+                title="背景不透明度"
+              />
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>透明</span>
+                <span className="font-mono font-bold text-slate-600">{Math.round(bgOpacity * 100)}%</span>
+                <span>不透明</span>
+              </div>
+            </div>
+            <button
+              onClick={() => setBgImage(null)}
+              className="p-2 hover:bg-red-50 text-red-500 rounded-lg transition"
+              title="背景削除"
+            >
+              <X size={16}/>
+            </button>
           </div>
         )}
 
@@ -1354,11 +1468,18 @@ export default function App() {
         )}
 
         {/* キャンバスエリア */}
-        <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative">
-          <div className="bg-white shadow-2xl relative shrink-0" style={{ width: A4_WIDTH, height: A4_HEIGHT }}>
-             <Stage width={A4_WIDTH} height={A4_HEIGHT} ref={stageRef} 
-               onMouseDown={handleStageMouseDown} onMouseMove={handleStageMouseMove} onMouseUp={handleStageMouseUp}
-               onTouchStart={handleStageMouseDown} onTouchMove={handleStageMouseMove} onTouchEnd={handleStageMouseUp}
+        <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-start md:items-center p-2 md:p-8 custom-scrollbar relative">
+          <div className="bg-white shadow-2xl relative shrink-0 mt-2 md:mt-0 canvas-container">
+             <Stage 
+               width={A4_WIDTH} 
+               height={A4_HEIGHT} 
+               ref={stageRef}
+               onMouseDown={handleStageMouseDown} 
+               onMouseMove={handleStageMouseMove} 
+               onMouseUp={handleStageMouseUp}
+               onTouchStart={handleStageMouseDown} 
+               onTouchMove={handleStageMouseMove} 
+               onTouchEnd={handleStageMouseUp}
              >
                <Layer>
                  {/* 白背景 (JPEG透過対策) */}
@@ -1377,21 +1498,52 @@ export default function App() {
           
           {/* モバイルD-pad (スマホ時のみ表示) */}
           {selectedIds.length > 0 && (
-            <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/90 backdrop-blur p-2 rounded-2xl shadow-xl border border-slate-200 z-50 animate-in zoom-in md:hidden">
-               <button onClick={()=>setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,y:e.y-10}:e))} className="p-3 bg-slate-100 rounded-full"><ArrowUp size={20}/></button>
-               <div className="flex gap-2"><button onClick={()=>setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,x:e.x-10}:e))} className="p-3 bg-slate-100 rounded-full"><ArrowLeft size={20}/></button><button onClick={()=>rotateSelected(45)} className="p-3 bg-indigo-50 text-indigo-600 rounded-full"><RotateCw size={20}/></button><button onClick={()=>setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,x:e.x+10}:e))} className="p-3 bg-slate-100 rounded-full"><ArrowRight size={20}/></button></div>
-               <button onClick={()=>setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,y:e.y+10}:e))} className="p-3 bg-slate-100 rounded-full"><ArrowDown size={20}/></button>
+            <div className="fixed bottom-20 right-2 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/95 backdrop-blur p-3 rounded-2xl shadow-2xl border-2 border-slate-300 z-50 animate-in zoom-in md:hidden">
+               <button 
+                 onTouchStart={(e)=>{e.preventDefault(); setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,y:e.y-10}:e))}} 
+                 className="p-3 bg-slate-100 hover:bg-indigo-100 active:bg-indigo-200 rounded-full border border-slate-200 transition"
+               >
+                 <ArrowUp size={24}/>
+               </button>
+               <div className="flex gap-2">
+                 <button 
+                   onTouchStart={(e)=>{e.preventDefault(); setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,x:e.x-10}:e))}} 
+                   className="p-3 bg-slate-100 hover:bg-indigo-100 active:bg-indigo-200 rounded-full border border-slate-200 transition"
+                 >
+                   <ArrowLeft size={24}/>
+                 </button>
+                 <button 
+                   onTouchStart={(e)=>{e.preventDefault(); rotateSelected(45)}} 
+                   className="p-3 bg-indigo-100 text-indigo-600 hover:bg-indigo-200 active:bg-indigo-300 rounded-full border border-indigo-300 transition"
+                 >
+                   <RotateCw size={24}/>
+                 </button>
+                 <button 
+                   onTouchStart={(e)=>{e.preventDefault(); setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,x:e.x+10}:e))}} 
+                   className="p-3 bg-slate-100 hover:bg-indigo-100 active:bg-indigo-200 rounded-full border border-slate-200 transition"
+                 >
+                   <ArrowRight size={24}/>
+                 </button>
+               </div>
+               <button 
+                 onTouchStart={(e)=>{e.preventDefault(); setElements(p=>p.map(e=>selectedIds.includes(e.id)?{...e,y:e.y+10}:e))}} 
+                 className="p-3 bg-slate-100 hover:bg-indigo-100 active:bg-indigo-200 rounded-full border border-slate-200 transition"
+               >
+                 <ArrowDown size={24}/>
+               </button>
+               <div className="text-[10px] text-slate-400 mt-1 font-bold">{selectedIds.length}個選択中</div>
             </div>
           )}
         </div>
       </main>
 
       {/* スマホボトムナビ */}
-      <div className="md:hidden h-16 bg-white border-t flex items-center justify-around px-2 z-50 pb-safe shadow-lg">
-        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600"><Plus size={24}/><span className="text-[10px] font-bold">追加</span></button>
-        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) {setSelectedIds([]);}}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>{multiSelectMode ? <CheckSquare size={24}/> : <MousePointer2 size={24}/>}<span className="text-[10px] font-bold">選択</span></button>
-        <button onClick={() => {if(selectedIds.length) {const t=elements.filter(e=>selectedIds.includes(e.id)); const o=elements.filter(e=>!selectedIds.includes(e.id)); setElements([...o, ...t]);}}} className={`nav-btn ${selectedIds.length ? 'text-slate-600':'text-slate-300'}`}><Layers size={24}/><span className="text-[10px] font-bold">前面</span></button>
-        <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}><Trash2 size={24}/><span className="text-[10px] font-bold">削除</span></button>
+      <div className="md:hidden h-16 bg-white border-t flex items-center justify-around px-1 z-50 pb-safe shadow-lg">
+        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600"><Plus size={22}/><span className="text-[9px] font-bold">追加</span></button>
+        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) {setSelectedIds([]);}}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>{multiSelectMode ? <CheckSquare size={22}/> : <MousePointer2 size={22}/>}<span className="text-[9px] font-bold">選択</span></button>
+        <button onClick={handleReset} className="nav-btn text-red-500"><RefreshCw size={22}/><span className="text-[9px] font-bold">リセット</span></button>
+        <button onClick={() => setShowLoadModal(true)} className="nav-btn text-slate-600"><FolderOpen size={22}/><span className="text-[9px] font-bold">読込</span></button>
+        <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}><Trash2 size={22}/><span className="text-[9px] font-bold">削除</span></button>
       </div>
 
       {/* モバイルメニュー */}
@@ -1420,21 +1572,57 @@ export default function App() {
         </div>
       )}
 
-      {/* 読込モーダル */}
+      {/* 読込モーダル (ID直接入力のみ) */}
       {showLoadModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
-             <div className="flex justify-between items-center mb-4"><h2 className="text-lg font-bold">読込</h2><button onClick={()=>setShowLoadModal(false)}><X size={20}/></button></div>
-             <div className="max-h-48 overflow-y-auto mb-4 border rounded-xl bg-slate-50 shadow-inner">
-               {projectsList.map(p => <button key={p.id} onClick={()=>loadFromServer(p.id)} className="w-full text-left p-3 text-sm border-b bg-white truncate hover:bg-indigo-50 flex justify-between"><span>{p.name.replace('.json','')}</span><span className="text-slate-400 text-[10px]">{p.id}</span></button>)}
-               {projectsList.length===0 && <p className="p-4 text-center text-xs text-slate-400">履歴なし</p>}
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md animate-in zoom-in-95">
+             <div className="flex justify-between items-center mb-4">
+               <h2 className="text-xl font-bold text-indigo-600 flex items-center gap-2">
+                 <FolderOpen size={24}/> プロジェクト読込
+               </h2>
+               <button onClick={()=>setShowLoadModal(false)} className="p-2 hover:bg-slate-100 rounded-full transition">
+                 <X size={20}/>
+               </button>
              </div>
-             <div className="flex gap-2">
-               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
+             <div className="mb-6">
+               <p className="text-sm text-slate-600 mb-4">
+                 保存時に表示されたプロジェクトIDを入力してください。<br/>
+                 <span className="text-xs text-slate-400">IDは共有リンクからも取得できます。</span>
+               </p>
+               <div className="space-y-3">
+                 <input 
+                   id="projectIdInput" 
+                   type="text"
+                   placeholder="例: a1b047a9-xxxx-xxxx-xxxx-xxxxxxxxxxxx" 
+                   className="w-full border-2 border-slate-300 p-3 rounded-lg text-sm focus:border-indigo-500 outline-none font-mono"
+                   onKeyDown={(e) => {
+                     if (e.key === 'Enter') {
+                       const id = e.target.value.trim();
+                       if (id) loadFromServer(id);
+                     }
+                   }}
+                 />
+                 <button 
+                   onClick={() => {
+                     const id = document.getElementById('projectIdInput').value.trim();
+                     if (id) loadFromServer(id);
+                     else setMsg({type:'error', text:'IDを入力してください'});
+                   }} 
+                   className="w-full bg-indigo-600 text-white py-3 rounded-lg font-bold hover:bg-indigo-700 transition active:scale-95 flex items-center justify-center gap-2"
+                 >
+                   <FolderOpen size={18}/> 読み込む
+                 </button>
+               </div>
+             </div>
+             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800">
+               <strong className="flex items-center gap-1 mb-1">
+                 <AlertTriangle size={14}/> セキュリティ機能
+               </strong>
+               プロジェクトリストは廃止されました。IDを知っている人だけが読み込めます。
              </div>
           </div>
         </div>
-      )}
+      )}'
 
       {/* 編集モーダル */}
       {editModal && (
@@ -1461,14 +1649,84 @@ export default function App() {
       )}
 
       <style>{`
-        .btn-primary { @apply bg-slate-900 text-white px-3 py-2 rounded-full font-bold shadow hover:bg-slate-800 transition flex items-center gap-1 text-xs md:text-sm active:scale-95 disabled:opacity-50; }
-        .btn-secondary { @apply bg-white text-slate-600 border border-slate-200 px-3 py-2 rounded-full font-bold shadow-sm hover:bg-slate-50 transition flex items-center gap-1 text-xs md:text-sm active:scale-95; }
-        .export-card { @apply flex flex-col items-center justify-center p-4 border border-slate-200 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 transition active:scale-95 bg-white; }
-        .nav-btn { @apply flex flex-col items-center justify-center w-full h-full active:scale-90 transition; }
-        .dpad-btn { @apply p-3 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200 shadow-sm transition border border-slate-200; }
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        /* ボタンスタイル */
+        .btn-primary { 
+          @apply bg-slate-900 text-white px-2 md:px-3 py-1.5 md:py-2 rounded-full font-bold shadow hover:bg-slate-800 transition flex items-center gap-1 text-xs md:text-sm active:scale-95 disabled:opacity-50; 
+        }
+        .btn-secondary { 
+          @apply bg-white text-slate-600 border border-slate-200 px-2 md:px-3 py-1.5 md:py-2 rounded-full font-bold shadow-sm hover:bg-slate-50 transition flex items-center gap-1 text-xs md:text-sm active:scale-95; 
+        }
+        .export-card { 
+          @apply flex flex-col items-center justify-center p-4 border border-slate-200 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 transition active:scale-95 bg-white; 
+        }
+        .nav-btn { 
+          @apply flex flex-col items-center justify-center w-full h-full active:scale-90 transition touch-manipulation; 
+        }
+        
+        /* スクロールバー */
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        
+        /* モバイル対応 */
         .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+        
+        /* タッチ操作改善 */
+        * { 
+          -webkit-tap-highlight-color: transparent; 
+          touch-action: manipulation;
+        }
+        
+        /* キャンバスコンテナのレスポンシブ対応 */
+        .canvas-container {
+          width: 1189px;
+          height: 841px;
+          max-width: 100%;
+          overflow: hidden;
+        }
+        
+        @media (max-width: 768px) {
+          .canvas-container {
+            transform: scale(0.4);
+            transform-origin: top center;
+            margin-bottom: -400px;
+          }
+        }
+        
+        @media (min-width: 769px) and (max-width: 1200px) {
+          .canvas-container {
+            transform: scale(0.7);
+            transform-origin: center;
+          }
+        }
+        
+        /* アニメーション */
+        @keyframes slide-in-from-bottom {
+          from { transform: translateY(100%); opacity: 0; }
+          to { transform: translateY(0); opacity: 1; }
+        }
+        @keyframes slide-in-from-top-4 {
+          from { transform: translateY(-1rem); opacity: 0; }
+          to { transform: translateY(0); opacity: 1; }
+        }
+        @keyframes zoom-in-95 {
+          from { transform: scale(0.95); opacity: 0; }
+          to { transform: scale(1); opacity: 1; }
+        }
+        @keyframes fade-in {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        
+        .animate-in {
+          animation-duration: 0.2s;
+          animation-timing-function: ease-out;
+          animation-fill-mode: both;
+        }
+        .slide-in-from-bottom { animation-name: slide-in-from-bottom; }
+        .slide-in-from-top-4 { animation-name: slide-in-from-top-4; }
+        .zoom-in-95 { animation-name: zoom-in-95; }
+        .fade-in { animation-name: fade-in; }
       `}</style>
     </div>
   );
