@@ -10,12 +10,13 @@ import {
   Download, FileText, Image as ImageIcon, Type, Search, 
   Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
-  MousePointer2, CheckSquare, Link, List, Eye, EyeOff
+  MousePointer2, CheckSquare, Link, List, Eye, EyeOff, AlertTriangle
 } from 'lucide-react';
 
-// --- 1. SVG画像の自動読み込み & 解析 ---
+// --- 1. SVG画像の自動読み込み ---
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 
+// パス解析 & 構造化
 const parseSvgStructure = () => {
   const structure = {};
   const flatList = [];
@@ -26,7 +27,7 @@ const parseSvgStructure = () => {
     const folderName = parts.pop();
     const src = svgModules[path];
 
-    // 階層データ
+    // 構造化データ (サイドバー用)
     if (!structure[folderName]) structure[folderName] = [];
     structure[folderName].push({ name: decodeURIComponent(fileName), src });
 
@@ -45,6 +46,7 @@ const StageElement = ({ data, isSelected, onSelect, onChange }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
+  // アスペクト比維持のリサイズ計算
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
     const maxSize = 80;
@@ -92,10 +94,11 @@ export default function App() {
   const [bgImage, setBgImage] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
-  const [selectionBox, setSelectionBox] = useState(null);
+  const [selectionBox, setSelectionBox] = useState(null); // 範囲選択用
   
-  const [currentId, setCurrentId] = useState(uuidv4()); // 初期ID
+  const [currentId, setCurrentId] = useState(uuidv4()); // 初期ID (UUID v4)
   const [projectName, setProjectName] = useState("無題のプロジェクト");
+  const [errorMsg, setErrorMsg] = useState(null);
   
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
@@ -131,7 +134,7 @@ export default function App() {
     }
   }, [selectedIds, elements]);
 
-  // --- 範囲選択 ---
+  // --- 範囲選択 (ドラッグ) ---
   const handleStageMouseDown = (e) => {
     if (e.target !== e.target.getStage()) return;
     if (!multiSelectMode) setSelectedIds([]);
@@ -167,26 +170,45 @@ export default function App() {
     setSelectionBox(null);
   };
 
-  // --- スマートアセット検索 (プリセット用) ---
-  const findAssetUrl = (keywords) => {
-    // keywords配列のいずれかを含むファイルを検索
-    const found = allAssets.find(asset => 
-      keywords.some(k => asset.name.toLowerCase().includes(k.toLowerCase()) || asset.folder.includes(k))
-    );
-    return found ? found.src : null;
+  const handleSelect = (id) => {
+    if (multiSelectMode) {
+      if (selectedIds.includes(id)) setSelectedIds(selectedIds.filter(sid => sid !== id));
+      else setSelectedIds([...selectedIds, id]);
+    } else {
+      setSelectedIds([id]);
+    }
   };
 
-  // --- プリセット: 弦楽四重奏 (スマート検索対応) ---
+  // --- ★スマートアセット検索 (プリセット用・ファイル名優先度付き) ---
+  const findBestAsset = (keywords) => {
+    // 1. 完全一致に近いものを探す (例: "椅子A上" > "椅子")
+    // 上からの視点("上")が含まれるファイルを優先
+    let candidates = allAssets.filter(asset => 
+      keywords.some(k => asset.name.includes(k))
+    );
+    
+    // "上" (Top view) を含むものを優先
+    const topView = candidates.find(c => c.name.includes('上'));
+    if (topView) return topView.src;
+
+    // "A" (Type A) を含むものを次点
+    const typeA = candidates.find(c => c.name.includes('A'));
+    if (typeA) return typeA.src;
+
+    // なければ最初の候補
+    return candidates.length > 0 ? candidates[0].src : null;
+  };
+
+  // --- プリセット: 弦楽四重奏 (修正版) ---
   const applySmartQuartet = () => {
     const centerX = 595, centerY = 600;
     
-    // 「椅子」「chair」などを探す
-    const chairSrc = findAssetUrl(['椅子', 'chair', 'seat']);
-    // 「譜面台」「stand」などを探す
-    const standSrc = findAssetUrl(['譜面台', 'stand', 'musicstand']);
+    // リスト内のファイル名に合わせて検索
+    const chairSrc = findBestAsset(['椅子A上', '椅子']);
+    const standSrc = findBestAsset(['譜面台A', '譜面台']);
 
     if (!chairSrc) {
-      if(!confirm("「椅子」の画像が見つかりません。四角形で代用しますか？")) return;
+      if(!confirm("「椅子」の画像が見つかりません。続行しますか？")) return;
     }
 
     const newEls = [];
@@ -200,7 +222,7 @@ export default function App() {
         id: uuidv4(), type: 'image', name: '椅子', src: chairSrc, 
         x: centerX + 150 * Math.cos(rad), y: centerY + 150 * Math.sin(rad), rotation: rot 
       });
-      // 譜面台 (画像があれば)
+      // 譜面台
       if (standSrc) {
         newEls.push({ 
           id: uuidv4(), type: 'image', name: '譜面台', src: standSrc, 
@@ -229,7 +251,6 @@ export default function App() {
       });
       if (res.ok) { 
         alert(`保存完了！\nID: ${currentId}`); 
-        // URL更新
         const newUrl = `${window.location.pathname}?id=${currentId}`;
         window.history.pushState({ path: newUrl }, '', newUrl);
         fetchProjectList();
@@ -246,24 +267,23 @@ export default function App() {
         setCurrentId(data.id); setProjectName(data.name || "無題");
         setElements(data.elements || []); setBgImage(data.bgImage || null);
         setShowLoadModal(false);
-        // URL更新
         const newUrl = `${window.location.pathname}?id=${data.id}`;
         window.history.pushState({ path: newUrl }, '', newUrl);
       } else alert("見つかりません");
     } catch (e) { alert("エラー"); }
   };
 
-  // --- 共有 ---
+  // --- 共有リンク ---
   const handleShare = () => {
     const url = `${window.location.origin}${window.location.pathname}?id=${currentId}`;
     navigator.clipboard.writeText(url);
     alert(`共有リンクをコピーしました！\n${url}`);
   };
 
-  // --- 集計 (カウンター) ---
+  // --- 集計 ---
   const getItemCounts = () => {
     return elements.reduce((acc, el) => {
-      const key = el.name || (el.type === 'text' ? 'テキスト' : '不明なアイテム');
+      const key = el.name || (el.type === 'text' ? 'テキスト' : '不明');
       acc[key] = (acc[key] || 0) + 1;
       return acc;
     }, {});
@@ -283,7 +303,7 @@ export default function App() {
         const slide = pptx.addSlide();
         const pxToInch = 0.010416;
         slide.addText(projectName, { x:0.2, y:0.2, fontSize:18 });
-        // 白背景追加 (重要)
+        // A4白背景を追加 (重要)
         slide.addShape(pptx.ShapeType.rect, { x:0, y:0, w:11.69, h:8.27, fill:'FFFFFF' });
 
         elements.forEach(el => {
@@ -425,10 +445,13 @@ export default function App() {
           </div>
         </header>
 
-        {/* 備品カウンター (フローティング) */}
+        {/* 備品カウンター (表示/非表示切り替え) */}
         {showCounter && (
           <div className="absolute top-16 right-4 z-40 bg-white/90 backdrop-blur shadow-xl border border-slate-200 rounded-xl p-4 w-64 max-h-[50vh] overflow-y-auto animate-in fade-in zoom-in-95">
-            <h3 className="font-bold text-sm mb-2 flex items-center gap-2 text-slate-600"><List size={14}/> 備品リスト</h3>
+            <div className="flex justify-between items-center mb-2">
+              <h3 className="font-bold text-sm flex items-center gap-2 text-slate-600"><List size={14}/> 備品リスト</h3>
+              <button onClick={()=>setShowCounter(false)}><X size={14}/></button>
+            </div>
             <div className="space-y-1">
               {Object.entries(getItemCounts()).map(([name, count]) => (
                 <div key={name} className="flex justify-between text-xs border-b border-slate-100 pb-1 last:border-0">
@@ -440,9 +463,11 @@ export default function App() {
           </div>
         )}
 
+        {errorMsg && <div className="bg-red-50 text-red-600 px-4 py-2 text-xs border-b border-red-100 flex items-center gap-2"><AlertTriangle size={14}/> {errorMsg}</div>}
+
         {/* キャンバス */}
         <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative">
-          {/* A4用紙エリア */}
+          {/* A4用紙エリア（影付き） */}
           <div className="bg-white shadow-2xl relative" style={{ width: 1189, height: 841 }}>
              <Stage 
                width={1189} height={841} ref={stageRef} 
@@ -450,15 +475,18 @@ export default function App() {
                onTouchStart={handleStageMouseDown} onTouchMove={handleStageMouseMove} onTouchEnd={handleStageMouseUp}
              >
                <Layer>
-                 {/* 白背景 (JPEG色反転防止) */}
-                 <Rect x={0} y={0} width={1189} height={841} fill="white" listening={false}/>
+                 {/* 白背景 (JPEG色反転対策 & 出力範囲ガイド) */}
+                 <Rect x={0} y={0} width={1189} height={841} fill="white" listening={false} shadowColor="black" shadowBlur={10} shadowOpacity={0.1}/>
                  
+                 {/* 背景画像 & グリッド */}
                  {bgImage && <KonvaImage image={useImage(bgImage)[0]} width={1189} height={841} opacity={0.5}/>}
                  {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,841]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,1189,i*50]} stroke="#f3f4f6" strokeWidth={1} listening={false}/>)}
                  
+                 {/* アイテム */}
                  {elements.map((el) => <StageElement key={el.id} data={el} isSelected={selectedIds.includes(el.id)} onSelect={()=>handleSelect(el.id)} onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))} />)}
                  
+                 {/* 範囲選択ボックス */}
                  {selectionBox && (
                    <Rect 
                      x={Math.min(selectionBox.x1, selectionBox.x2)} y={Math.min(selectionBox.y1, selectionBox.y2)}
@@ -526,7 +554,7 @@ export default function App() {
               <button onClick={()=>handleExport('JPG')} className="export-card"><ImageIcon size={24} className="text-blue-500 mb-2"/><span className="font-bold text-sm">JPEG</span></button>
               <button onClick={()=>handleExport('EXCEL')} className="export-card"><Grid size={24} className="text-green-500 mb-2"/><span className="font-bold text-sm">Excel</span></button>
             </div>
-            <button onClick={()=>setShowExportModal(false)} className="mt-4 w-full py-3 bg-slate-100 font-bold rounded-xl">キャンセル</button>
+            <button onClick={()=>setShowExportModal(false)} className="mt-4 w-full py-3 bg-slate-100 font-bold rounded-xl text-slate-500">キャンセル</button>
           </div>
         </div>
       )}
