@@ -12,61 +12,78 @@ import {
   Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
   MousePointer2, CheckSquare, Link, List, AlertTriangle,
   AlignStartVertical, AlignCenterHorizontal, RotateCw, Music,
-  Undo, Redo, ZoomIn, ZoomOut, Maximize2, Square, Circle as CircleIcon,
-  GitBranch, Pipette, Settings, Sun, Moon, Eye, EyeOff,
-  AlignLeft, AlignCenter, AlignRight, AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter, Lock, Unlock, Palette, Minus,
-  ChevronRight, ChevronLeft, Home, Sparkles, Wand2
+  AlignLeft, AlignRight, AlignTop, AlignBottom, 
+  AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter,
+  MoreHorizontal, Settings, RefreshCw, Wand2
 } from 'lucide-react';
 
-// --- SVG画像の自動読み込み ---
+/**
+ * ============================================================================
+ * 1. 定数・ユーティリティ・データ定義
+ * ============================================================================
+ */
+
+// A4サイズ定義 (px @ 96dpi, 1122x793 or similar. Here we use standard Konva sizing)
+const STAGE_WIDTH = 1189;
+const STAGE_HEIGHT = 841;
+const GRID_SIZE = 50;
+
+// SVG画像の自動読み込み (Vite glob import)
 const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
 
+// パス解析 & 構造化データの生成
 const parseSvgStructure = () => {
   const structure = {};
   const flatList = [];
+
   Object.keys(svgModules).forEach((path) => {
+    // 例: /src/assets/svg/楽器/ピアノ.svg
     const parts = path.split('/');
     const fileName = parts.pop().replace('.svg', '');
     const folderName = parts.pop();
     const src = svgModules[path];
+
+    // サイドバー用階層データ
     if (!structure[folderName]) structure[folderName] = [];
     structure[folderName].push({ name: decodeURIComponent(fileName), src });
-    flatList.push({ name: decodeURIComponent(fileName), folder: folderName, src });
+
+    // 検索用フラットデータ
+    flatList.push({ 
+      name: decodeURIComponent(fileName), 
+      folder: folderName, 
+      src 
+    });
   });
   return { structure, flatList };
 };
 
-// --- 背景画像コンポーネント ---
-const BackgroundImage = ({ src, opacity = 0.3 }) => {
+/**
+ * ============================================================================
+ * 2. 独立コンポーネント群 (パフォーマンスと安定性のため分離)
+ * ============================================================================
+ */
+
+// 背景画像コンポーネント (エラーハンドリング付き)
+const BackgroundLayer = ({ src, opacity }) => {
   const [image] = useImage(src);
-  if (!image) return null;
-  return <KonvaImage image={image} width={1189} height={841} opacity={opacity} listening={false} />;
+  if (!src || !image) return null;
+  return (
+    <KonvaImage 
+      image={image} 
+      width={STAGE_WIDTH} 
+      height={STAGE_HEIGHT} 
+      opacity={opacity} 
+      listening={false} // 操作の邪魔にならないように
+    />
+  );
 };
 
-// --- 図形コンポーネント ---
-const ShapeElement = ({ data, color = '#6366f1' }) => {
-  switch (data.shapeType) {
-    case 'rect':
-      return <Rect width={80} height={60} fill={color} opacity={0.8} cornerRadius={4} offsetX={40} offsetY={30} />;
-    case 'circle':
-      return <Circle radius={40} fill={color} opacity={0.8} />;
-    case 'arrow':
-      return <Arrow points={[-40, 0, 40, 0]} fill={color} stroke={color} strokeWidth={3} pointerLength={10} pointerWidth={10} />;
-    case 'star':
-      return <Star numPoints={5} innerRadius={20} outerRadius={40} fill={color} opacity={0.8} />;
-    case 'line':
-      return <Line points={[-40, 0, 40, 0]} stroke={color} strokeWidth={3} lineCap="round" />;
-    default:
-      return null;
-  }
-};
-
-// --- アイテムコンポーネント ---
-const StageElement = ({ data, isSelected, onSelect, onChange, theme }) => {
-  const [img] = useImage(data.type === 'image' ? data.src : null);
+// アイテムコンポーネント (画像、テキスト、図形)
+const StageItem = ({ data, isSelected, onSelect, onChange }) => {
+  const [img, status] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
+  // 読み込み完了時のサイズ計算
   let width = 50, height = 50;
   if (data.type === 'image' && img) {
     const maxSize = 80;
@@ -75,1637 +92,770 @@ const StageElement = ({ data, isSelected, onSelect, onChange, theme }) => {
     else { height = maxSize; width = maxSize * ratio; }
   }
 
+  // ダブルクリックで編集
   const handleDblClick = () => {
     if (data.type === 'text') {
-      const text = prompt("テキスト編集:", data.text);
+      const text = prompt("テキストを編集:", data.text);
       if (text !== null) onChange({ ...data, text });
-    } else if (data.type === 'image') {
-      const currentLabel = data.label || "";
-      const newLabel = prompt("ラベルを入力 (空欄で削除):", currentLabel);
-      if (newLabel !== null) onChange({ ...data, label: newLabel });
+    } else {
+      const label = prompt("ラベルを入力 (空欄で削除):", data.label || "");
+      if (label !== null) onChange({ ...data, label });
     }
   };
 
-  const opacity = data.opacity !== undefined ? data.opacity : 1;
-  const locked = data.locked || false;
-
   return (
     <Group
-      id={data.id} 
-      x={data.x} 
-      y={data.y} 
+      id={data.id}
+      x={data.x} y={data.y}
       rotation={data.rotation || 0}
-      scaleX={data.scaleX || 1} 
-      scaleY={data.scaleY || 1}
-      opacity={opacity}
-      ref={shapeRef} 
-      draggable={!locked}
+      scaleX={data.scaleX || 1} scaleY={data.scaleY || 1}
+      ref={shapeRef}
+      draggable
       onClick={(e) => { e.cancelBubble = true; onSelect(e); }}
       onTap={(e) => { e.cancelBubble = true; onSelect(e); }}
-      onDblClick={handleDblClick} 
-      onDblTap={handleDblClick}
-      onDragEnd={(e) => !locked && onChange({ ...data, x: e.target.x(), y: e.target.y() })}
+      onDblClick={handleDblClick} onDblTap={handleDblClick}
+      onDragEnd={(e) => onChange({ ...data, x: e.target.x(), y: e.target.y() })}
       onTransformEnd={() => {
-        if (locked) return;
         const node = shapeRef.current;
         onChange({ 
           ...data, 
-          x: node.x(), 
-          y: node.y(), 
+          x: node.x(), y: node.y(), 
           rotation: node.rotation(), 
-          scaleX: node.scaleX(), 
-          scaleY: node.scaleY()
+          scaleX: node.scaleX(), scaleY: node.scaleY() 
         });
       }}
     >
+      {/* 中身の描画 */}
       {data.type === 'image' ? (
         <>
           {img ? (
-            <KonvaImage 
-              image={img} 
-              width={width} 
-              height={height} 
-              offsetX={width/2} 
-              offsetY={height/2}
-              filters={data.filters || []}
-            />
+            <KonvaImage image={img} width={width} height={height} offsetX={width/2} offsetY={height/2} />
           ) : (
-            <Rect 
-              width={40} 
-              height={40} 
-              fill={theme === 'dark' ? '#334155' : '#f0f0f0'} 
-              stroke={theme === 'dark' ? '#475569' : '#ccc'} 
-              offsetX={20} 
-              offsetY={20} 
-            />
+            // 画像ロード前やエラー時の代替表示
+            <Group>
+              <Rect width={40} height={40} fill="#f1f5f9" stroke="#94a3b8" offsetX={20} offsetY={20} cornerRadius={4}/>
+              <KonvaText text={data.label || "IMG"} fontSize={10} align="center" width={40} offsetX={20} offsetY={-5} />
+            </Group>
           )}
           {data.label && (
             <KonvaText 
-              text={data.label} 
-              fontSize={14} 
-              fill={data.color || (theme === 'dark' ? '#a5b4fc' : '#4f46e5')}
-              fontStyle="bold"
-              offsetX={(data.label.length * 7) / 2} 
-              offsetY={-height/2 - 5}
-              stroke={theme === 'dark' ? '#1e293b' : 'white'} 
-              strokeWidth={0.5}
+              text={data.label} fontSize={14} fill="#2563eb" fontStyle="bold"
+              offsetX={(data.label.length * 7) / 2} offsetY={-height/2 - 15}
+              stroke="white" strokeWidth={0.5} listening={false}
             />
           )}
         </>
-      ) : data.type === 'shape' ? (
-        <ShapeElement data={data} color={data.color || '#6366f1'} />
       ) : (
         <KonvaText 
-          text={data.text} 
-          fontSize={data.fontSize || 20} 
-          fill={data.color || (theme === 'dark' ? '#e2e8f0' : '#333')}
-          fontFamily={data.fontFamily || 'sans-serif'} 
-          fontStyle={data.fontStyle || 'normal'}
-          offsetX={data.text.length * (data.fontSize || 20) / 4} 
-          offsetY={(data.fontSize || 20) / 2}
-        />
-      )}
-      {locked && (
-        <Lock 
-          size={16} 
-          color={theme === 'dark' ? '#64748b' : '#94a3b8'}
-          style={{ position: 'absolute', top: -25, right: -25 }}
+          text={data.text} fontSize={data.fontSize || 24} 
+          fill="#1e293b" fontFamily="sans-serif" 
+          offsetX={(data.text.length * 12) / 2} offsetY={12}
         />
       )}
     </Group>
   );
 };
 
-// --- プリセット配置データ ---
-const PRESETS = {
-  orchestra: {
-    name: 'オーケストラ配置',
-    icon: Music,
-    elements: [
-      // バイオリン
-      { type: 'text', text: '第1バイオリン', x: 200, y: 100, fontSize: 16 },
-      { type: 'text', text: '第2バイオリン', x: 400, y: 100, fontSize: 16 },
-      // ビオラ・チェロ
-      { type: 'text', text: 'ビオラ', x: 600, y: 150, fontSize: 16 },
-      { type: 'text', text: 'チェロ', x: 800, y: 200, fontSize: 16 },
-      // 木管楽器
-      { type: 'text', text: 'フルート', x: 300, y: 300, fontSize: 16 },
-      { type: 'text', text: 'オーボエ', x: 450, y: 300, fontSize: 16 },
-      { type: 'text', text: 'クラリネット', x: 600, y: 300, fontSize: 16 },
-      // 金管楽器
-      { type: 'text', text: 'ホルン', x: 250, y: 450, fontSize: 16 },
-      { type: 'text', text: 'トランペット', x: 450, y: 450, fontSize: 16 },
-      { type: 'text', text: 'トロンボーン', x: 700, y: 450, fontSize: 16 },
-      // 指揮者
-      { type: 'text', text: '🎼 指揮者', x: 595, y: 600, fontSize: 20, fontStyle: 'bold' },
-    ]
-  },
-  band: {
-    name: 'バンド編成',
-    icon: Sparkles,
-    elements: [
-      { type: 'text', text: '🎤 ボーカル', x: 595, y: 150, fontSize: 18 },
-      { type: 'text', text: '🎸 ギター', x: 350, y: 300, fontSize: 16 },
-      { type: 'text', text: '🎹 キーボード', x: 850, y: 300, fontSize: 16 },
-      { type: 'text', text: '🥁 ドラム', x: 595, y: 550, fontSize: 16 },
-      { type: 'text', text: '🎸 ベース', x: 595, y: 400, fontSize: 16 },
-    ]
-  },
-  classroom: {
-    name: '教室配置',
-    icon: Grid,
-    elements: Array.from({ length: 24 }, (_, i) => ({
-      type: 'shape',
-      shapeType: 'rect',
-      x: 150 + (i % 6) * 150,
-      y: 150 + Math.floor(i / 6) * 150,
-      color: '#94a3b8'
-    }))
-  }
-};
-
+/**
+ * ============================================================================
+ * 3. メインアプリケーション
+ * ============================================================================
+ */
 export default function App() {
-  // --- State ---
+  // --- State Management ---
   const [elements, setElements] = useState([]);
-  const [history, setHistory] = useState([[]]);
-  const [historyIndex, setHistoryIndex] = useState(0);
   const [bgImage, setBgImage] = useState(null);
-  const [bgOpacity, setBgOpacity] = useState(0.3);
+  const [bgOpacity, setBgOpacity] = useState(0.4);
+  
+  // 選択・操作状態
   const [selectedIds, setSelectedIds] = useState([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectionBox, setSelectionBox] = useState(null);
-  const [zoom, setZoom] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [clipboard, setClipboard] = useState([]);
   
+  // プロジェクト情報
   const [currentId, setCurrentId] = useState(uuidv4());
   const [projectName, setProjectName] = useState("無題のプロジェクト");
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
   
+  // UI状態制御
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showCounter, setShowCounter] = useState(false);
   const [showPresetMenu, setShowPresetMenu] = useState(false);
-  const [showLayersPanel, setShowLayersPanel] = useState(false);
-  const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   
   const [projectsList, setProjectsList] = useState([]);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [successMsg, setSuccessMsg] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [clipboard, setClipboard] = useState([]);
-  const [theme, setTheme] = useState('light');
+
+  // 設定
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
-  const [gridSize, setGridSize] = useState(50);
-  const [autoSave, setAutoSave] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedTool, setSelectedTool] = useState('select');
-  const [colorPicker, setColorPicker] = useState('#6366f1');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
+  // Refs
   const stageRef = useRef(null);
   const transformerRef = useRef(null);
-  const containerRef = useRef(null);
-  const autoSaveTimerRef = useRef(null);
+  
+  // データ読み込み
+  const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
 
-  // --- 履歴管理 ---
-  const addToHistory = useCallback((newElements) => {
-    const newHistory = history.slice(0, historyIndex + 1);
-    newHistory.push(JSON.parse(JSON.stringify(newElements)));
-    if (newHistory.length > 50) newHistory.shift();
-    setHistory(newHistory);
-    setHistoryIndex(newHistory.length - 1);
-  }, [history, historyIndex]);
-
-  const undo = useCallback(() => {
-    if (historyIndex > 0) {
-      setHistoryIndex(historyIndex - 1);
-      setElements(JSON.parse(JSON.stringify(history[historyIndex - 1])));
-    }
-  }, [history, historyIndex]);
-
-  const redo = useCallback(() => {
-    if (historyIndex < history.length - 1) {
-      setHistoryIndex(historyIndex + 1);
-      setElements(JSON.parse(JSON.stringify(history[historyIndex + 1])));
-    }
-  }, [history, historyIndex]);
-
-  // --- 要素更新時に履歴に追加 ---
-  useEffect(() => {
-    if (elements.length > 0 || historyIndex > 0) {
-      const timer = setTimeout(() => {
-        if (JSON.stringify(elements) !== JSON.stringify(history[historyIndex])) {
-          addToHistory(elements);
-        }
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [elements]);
-
-  // --- 自動保存 ---
-  useEffect(() => {
-    if (autoSave && elements.length > 0) {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = setTimeout(() => {
-        saveToServer(true);
-      }, 30000); // 30秒ごと
-    }
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    };
-  }, [elements, autoSave]);
-
-  // --- ショートカットキー ---
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // Ctrl/Cmd + Z (アンドゥ)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      }
-      // Ctrl/Cmd + Shift + Z または Ctrl/Cmd + Y (リドゥ)
-      if (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'z') || 
-          ((e.ctrlKey || e.metaKey) && e.key === 'y')) {
-        e.preventDefault();
-        redo();
-      }
-      // Ctrl/Cmd + C (コピー)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'c' && selectedIds.length > 0) {
-        e.preventDefault();
-        copySelected();
-      }
-      // Ctrl/Cmd + V (ペースト)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'v' && clipboard.length > 0) {
-        e.preventDefault();
-        pasteClipboard();
-      }
-      // Delete (削除)
-      if (e.key === 'Delete' && selectedIds.length > 0) {
-        e.preventDefault();
-        deleteSelected();
-      }
-      // Ctrl/Cmd + A (全選択)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
-        e.preventDefault();
-        setSelectedIds(elements.map(el => el.id));
-      }
-      // Ctrl/Cmd + G (グループ化)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'g' && selectedIds.length > 1) {
-        e.preventDefault();
-        groupSelected();
-      }
-      // 矢印キー (移動)
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.length > 0) {
-        e.preventDefault();
-        const shift = e.shiftKey ? 10 : 1;
-        if (e.key === 'ArrowUp') moveSelection(0, -shift);
-        if (e.key === 'ArrowDown') moveSelection(0, shift);
-        if (e.key === 'ArrowLeft') moveSelection(-shift, 0);
-        if (e.key === 'ArrowRight') moveSelection(shift, 0);
-      }
-      // Ctrl/Cmd + S (保存)
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault();
-        saveToServer();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIds, clipboard, elements, undo, redo]);
-
-  // --- 初期化 ---
+  // --- 初期化処理: URLパラメータからの読み込み ---
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlId = params.get('id');
-    if (urlId) loadFromServer(urlId);
-    else fetchProjectList();
+    if (urlId) {
+      loadFromServer(urlId);
+    } else {
+      fetchProjectList();
+    }
   }, []);
 
-  // --- Transformer更新 ---
+  // --- Transformer (選択枠) の同期 ---
   useEffect(() => {
-    if (transformerRef.current) {
-      const stage = stageRef.current;
-      const selectedNodes = selectedIds.map(id => stage.findOne(`#${id}`)).filter(Boolean);
-      transformerRef.current.nodes(selectedNodes);
-      transformerRef.current.getLayer()?.batchDraw();
+    if (transformerRef.current && stageRef.current) {
+      const nodes = selectedIds.map(id => stageRef.current.findOne('#' + id)).filter(Boolean);
+      transformerRef.current.nodes(nodes);
+      transformerRef.current.getLayer().batchDraw();
     }
-  }, [selectedIds]);
+  }, [selectedIds, elements]);
 
-  // --- メッセージ自動非表示 ---
-  useEffect(() => {
-    if (successMsg) {
-      const timer = setTimeout(() => setSuccessMsg(null), 3000);
-      return () => clearTimeout(timer);
+  /**
+   * ==========================================================================
+   * 4. ロジック: スマート検索 & プリセット生成
+   * ==========================================================================
+   */
+  
+  // ファイル名から最適な画像を検索するロジック
+  const findBestAsset = (keywords) => {
+    // 全アセットからキーワードを含むものをフィルタ
+    let candidates = allAssets.filter(asset => 
+      keywords.some(k => asset.name.toLowerCase().includes(k.toLowerCase()) || asset.folder.includes(k))
+    );
+    
+    // "上" (Top view) を含むものを最優先 (平面図には俯瞰が必要なため)
+    const topView = candidates.find(c => c.name.includes('上') || c.name.includes('top'));
+    if (topView) return topView.src;
+
+    // 次点で "A" タイプ
+    const typeA = candidates.find(c => c.name.includes('A'));
+    if (typeA) return typeA.src;
+
+    // なければ最初の候補
+    return candidates.length > 0 ? candidates[0].src : null;
+  };
+
+  // プリセット適用関数
+  const applyPreset = (type) => {
+    const cx = STAGE_WIDTH / 2;
+    const cy = STAGE_HEIGHT * 0.7; // 少し下寄り
+    const newEls = [];
+
+    // アセット検索 (見つからなければnull)
+    const chairSrc = findBestAsset(['椅子', 'chair', 'seat']);
+    const standSrc = findBestAsset(['譜面台', 'stand']);
+    const timpSrc = findBestAsset(['ティンパニ', 'timpani']);
+    const pianoSrc = findBestAsset(['ピアノ', 'piano']);
+
+    // アイテム生成ヘルパー
+    const add = (name, x, y, rot, src, label='') => {
+      newEls.push({
+        id: uuidv4(),
+        type: src ? 'image' : 'text', // 画像がなければテキストで代用
+        src: src,
+        text: src ? null : name,      // 画像がない場合の文字
+        label: label || name,
+        x, y, rotation: rot,
+        scaleX: 1, scaleY: 1
+      });
+    };
+
+    if (type === 'orchestra') {
+      // --- フルオーケストラ (2管編成基準) ---
+      
+      // 1. 弦5部 (扇形配置)
+      const strings = [
+        { name: '1st Vn', r: 250, start: 160, end: 230, count: 6 },
+        { name: '2nd Vn', r: 350, start: 160, end: 230, count: 5 },
+        { name: 'Va',     r: 350, start: 310, end: 380, count: 4 },
+        { name: 'Vc',     r: 250, start: 310, end: 380, count: 4 },
+        { name: 'Cb',     r: 450, start: 300, end: 360, count: 3 }
+      ];
+      strings.forEach(sec => {
+        const step = (sec.end - sec.start) / (sec.count > 1 ? sec.count - 1 : 1);
+        for(let i=0; i<sec.count; i++) {
+          const rad = (sec.start + step * i) * Math.PI / 180;
+          const x = cx + sec.r * Math.cos(rad);
+          const y = cy + sec.r * Math.sin(rad) * 0.7;
+          const rot = (sec.start + step * i) + 90;
+          add('椅子', x, y, rot, chairSrc, sec.name);
+          if(standSrc) add('譜面台', x - 20*Math.cos(rad), y - 20*Math.sin(rad), rot, standSrc);
+        }
+      });
+
+      // 2. 木管 (雛壇1列目・2列目)
+      for(let i=0; i<4; i++) { // Fl, Ob
+        const x = cx - 100 + i * 66;
+        const y = cy - 150;
+        add('椅子', x, y, 0, chairSrc, ['Fl','Fl','Ob','Ob'][i]);
+        if(standSrc) add('譜面台', x, y+30, 0, standSrc);
+      }
+      for(let i=0; i<4; i++) { // Cl, Fg
+        const x = cx - 100 + i * 66;
+        const y = cy - 220;
+        add('椅子', x, y, 0, chairSrc, ['Cl','Cl','Fg','Fg'][i]);
+        if(standSrc) add('譜面台', x, y+30, 0, standSrc);
+      }
+
+      // 3. 金管 & 打楽器
+      for(let i=0; i<4; i++) { // Hr
+        add('椅子', cx - 180 - i*50, cy - 200, 45, chairSrc, 'Hr');
+      }
+      for(let i=0; i<3; i++) { // Trp
+        add('椅子', cx + 180 + i*50, cy - 200, -45, chairSrc, 'Trp');
+      }
+      if(timpSrc) add('Timp', cx, cy - 350, 0, timpSrc, 'Timp');
+
+      // 指揮者
+      add('Cond', cx, cy + 80, 0, null, 'Conductor');
     }
-  }, [successMsg]);
-
-  useEffect(() => {
-    if (errorMsg) {
-      const timer = setTimeout(() => setErrorMsg(null), 5000);
-      return () => clearTimeout(timer);
+    else if (type === 'brassband') {
+      // --- 吹奏楽 (小編成) ---
+      const rows = [
+        { r: 200, count: 8, name: 'Cl/Fl' },
+        { r: 300, count: 10, name: 'Sax/Trp' },
+        { r: 400, count: 12, name: 'Trb/Euph' }
+      ];
+      rows.forEach(row => {
+        const start = 190, end = 350;
+        const step = (end - start) / (row.count - 1);
+        for(let i=0; i<row.count; i++) {
+          const rad = (start + step*i) * Math.PI / 180;
+          const x = cx + row.r * Math.cos(rad);
+          const y = cy + row.r * Math.sin(rad) * 0.6;
+          const rot = (start + step*i) + 90;
+          add('椅子', x, y, rot, chairSrc, row.name);
+          if(standSrc) add('譜面台', x-20*Math.cos(rad), y-20*Math.sin(rad), rot, standSrc);
+        }
+      });
+      // 打楽器エリア
+      add('Perc', cx - 300, cy - 100, 0, null, 'Percussion Area');
     }
-  }, [errorMsg]);
+    else if (type === 'bigband') {
+      // --- ビッグバンド ---
+      // Sax (前列)
+      for(let i=0; i<5; i++) {
+        add('Sax', cx - 160 + i*80, cy - 50, 0, chairSrc, 'Sax');
+        if(standSrc) add('Stand', cx - 160 + i*80, cy - 20, 0, standSrc);
+      }
+      // Trb (中列)
+      for(let i=0; i<4; i++) {
+        add('Trb', cx - 120 + i*80, cy - 130, 0, chairSrc, 'Trb');
+        if(standSrc) add('Stand', cx - 120 + i*80, cy - 100, 0, standSrc);
+      }
+      // Trp (後列)
+      for(let i=0; i<4; i++) {
+        add('Trp', cx - 120 + i*80, cy - 210, 0, chairSrc, 'Trp');
+        if(standSrc) add('Stand', cx - 120 + i*80, cy - 180, 0, standSrc);
+      }
+      // リズム隊
+      if(pianoSrc) add('Pf', cx - 400, cy, 0, pianoSrc, 'Pf');
+      add('Dr', cx + 350, cy - 50, 0, null, 'Drums');
+      add('Bs', cx + 450, cy, 0, chairSrc, 'Bass');
+    }
 
-  // --- 選択処理 ---
+    setElements(prev => [...prev, ...newEls]);
+    setShowPresetMenu(false);
+    setShowMobileMenu(false);
+    setSuccessMsg(`${type} プリセットを配置しました`);
+  };
+
+  /**
+   * ==========================================================================
+   * 5. 操作ロジック: 選択・移動・整列
+   * ==========================================================================
+   */
+
+  // 選択処理
   const handleSelect = (id) => {
     if (multiSelectMode) {
-      setSelectedIds(prev => 
-        prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
-      );
+      setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
     } else {
       setSelectedIds([id]);
     }
   };
 
-  const handleStageMouseDown = (e) => {
-    if (e.target === e.target.getStage()) {
-      if (selectedTool === 'select') {
-        setSelectedIds([]);
-        const pos = e.target.getPointerPosition();
-        setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
-      }
+  // ドラッグ完了時の処理 (グリッドスナップ)
+  const handleDragEnd = (newData) => {
+    let { x, y } = newData;
+    if (snapToGrid) {
+      x = Math.round(x / 50) * 50;
+      y = Math.round(y / 50) * 50;
     }
+    setElements(prev => prev.map(el => el.id === newData.id ? { ...newData, x, y } : el));
+  };
+
+  // 範囲選択 (ドラッグ)
+  const handleStageMouseDown = (e) => {
+    if (e.target !== e.target.getStage()) return;
+    if (!multiSelectMode) setSelectedIds([]);
+    const pos = e.target.getStage().getPointerPosition();
+    setSelectionBox({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y });
   };
 
   const handleStageMouseMove = (e) => {
-    if (selectionBox) {
-      const pos = e.target.getPointerPosition();
-      setSelectionBox({ ...selectionBox, x2: pos.x, y2: pos.y });
+    if (!selectionBox) return;
+    const pos = e.target.getStage().getPointerPosition();
+    setSelectionBox({ ...selectionBox, x2: pos.x, y2: pos.y });
+  };
+
+  const handleStageMouseUp = () => {
+    if (!selectionBox) return;
+    const x1 = Math.min(selectionBox.x1, selectionBox.x2);
+    const x2 = Math.max(selectionBox.x1, selectionBox.x2);
+    const y1 = Math.min(selectionBox.y1, selectionBox.y2);
+    const y2 = Math.max(selectionBox.y1, selectionBox.y2);
+    
+    // 小さすぎるドラッグは無視
+    if (Math.abs(x2-x1) > 5 && Math.abs(y2-y1) > 5) {
+      const found = elements.filter(el => el.x >= x1 && el.x <= x2 && el.y >= y1 && el.y <= y2).map(el => el.id);
+      setSelectedIds(multiSelectMode ? [...new Set([...selectedIds, ...found])] : found);
     }
+    setSelectionBox(null);
   };
 
-  const handleStageMouseUp = (e) => {
-    if (selectionBox) {
-      const box = {
-        x1: Math.min(selectionBox.x1, selectionBox.x2),
-        y1: Math.min(selectionBox.y1, selectionBox.y2),
-        x2: Math.max(selectionBox.x1, selectionBox.x2),
-        y2: Math.max(selectionBox.y1, selectionBox.y2)
-      };
-      const selected = elements.filter(el => 
-        el.x >= box.x1 && el.x <= box.x2 && el.y >= box.y1 && el.y <= box.y2
-      ).map(el => el.id);
-      setSelectedIds(selected);
-      setSelectionBox(null);
-    }
-  };
-
-  // --- ツール操作 ---
-  const addText = () => {
-    const text = prompt("テキストを入力:");
-    if (text) {
-      setElements([...elements, { 
-        id: uuidv4(), 
-        type: 'text', 
-        text, 
-        x: 595, 
-        y: 420, 
-        fontSize: 20,
-        color: colorPicker
-      }]);
-    }
-  };
-
-  const addShape = (shapeType) => {
-    setElements([...elements, {
-      id: uuidv4(),
-      type: 'shape',
-      shapeType,
-      x: 595,
-      y: 420,
-      color: colorPicker
-    }]);
-  };
-
-  const addImage = (src, name, folder) => {
-    setElements([...elements, { 
-      id: uuidv4(), 
-      type: 'image', 
-      src, 
-      x: 595, 
-      y: 420, 
-      label: name, 
-      folder 
-    }]);
-    setShowMobileMenu(false);
-  };
-
-  const deleteSelected = () => {
-    setElements(prev => prev.filter(e => !selectedIds.includes(e.id)));
-    setSelectedIds([]);
-  };
-
-  const copySelected = () => {
-    const selectedElements = elements.filter(el => selectedIds.includes(el.id));
-    setClipboard(selectedElements);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-    setSuccessMsg('コピーしました');
-  };
-
-  const pasteClipboard = () => {
-    const newElements = clipboard.map(el => ({
-      ...el,
-      id: uuidv4(),
-      x: el.x + 20,
-      y: el.y + 20
-    }));
-    setElements([...elements, ...newElements]);
-    setSelectedIds(newElements.map(el => el.id));
-    setSuccessMsg('ペーストしました');
-  };
-
-  const duplicateSelected = () => {
-    copySelected();
-    setTimeout(() => pasteClipboard(), 100);
-  };
-
-  const moveSelection = (dx, dy) => {
-    setElements(prev => prev.map(el => 
-      selectedIds.includes(el.id) 
-        ? { ...el, x: el.x + dx, y: el.y + dy }
-        : el
-    ));
-  };
-
-  const rotateSelected = (angle = 45) => {
-    setElements(prev => prev.map(el =>
-      selectedIds.includes(el.id)
-        ? { ...el, rotation: (el.rotation || 0) + angle }
-        : el
-    ));
-  };
-
-  const moveZ = (direction) => {
-    setElements(prev => {
-      const newElements = [...prev];
-      selectedIds.forEach(id => {
-        const index = newElements.findIndex(el => el.id === id);
-        if (index === -1) return;
-        const [el] = newElements.splice(index, 1);
-        if (direction === 'up') newElements.push(el);
-        else if (direction === 'down') newElements.unshift(el);
-        else if (direction === 'top') newElements.push(el);
-        else if (direction === 'bottom') newElements.unshift(el);
-      });
-      return newElements;
-    });
-  };
-
-  const groupSelected = () => {
-    if (selectedIds.length < 2) return;
-    const groupId = uuidv4();
-    setElements(prev => prev.map(el =>
-      selectedIds.includes(el.id) ? { ...el, groupId } : el
-    ));
-    setSuccessMsg('グループ化しました');
-  };
-
-  const ungroupSelected = () => {
-    setElements(prev => prev.map(el =>
-      selectedIds.includes(el.id) ? { ...el, groupId: undefined } : el
-    ));
-    setSuccessMsg('グループ解除しました');
-  };
-
-  // --- 整列機能 ---
+  // 整列機能
   const alignElements = (type) => {
     if (selectedIds.length < 2) return;
-    const selectedElements = elements.filter(el => selectedIds.includes(el.id));
+    const targets = elements.filter(el => selectedIds.includes(el.id));
     
-    switch (type) {
-      case 'left':
-        const minX = Math.min(...selectedElements.map(el => el.x));
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, x: minX } : el
-        ));
-        break;
-      case 'center-h':
-        const avgX = selectedElements.reduce((sum, el) => sum + el.x, 0) / selectedElements.length;
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, x: avgX } : el
-        ));
-        break;
-      case 'right':
-        const maxX = Math.max(...selectedElements.map(el => el.x));
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, x: maxX } : el
-        ));
-        break;
-      case 'top':
-        const minY = Math.min(...selectedElements.map(el => el.y));
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, y: minY } : el
-        ));
-        break;
-      case 'center-v':
-        const avgY = selectedElements.reduce((sum, el) => sum + el.y, 0) / selectedElements.length;
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, y: avgY } : el
-        ));
-        break;
-      case 'bottom':
-        const maxY = Math.max(...selectedElements.map(el => el.y));
-        setElements(prev => prev.map(el =>
-          selectedIds.includes(el.id) ? { ...el, y: maxY } : el
-        ));
-        break;
-      case 'distribute-h':
-        const sortedX = selectedElements.sort((a, b) => a.x - b.x);
-        const totalWidth = sortedX[sortedX.length - 1].x - sortedX[0].x;
-        const spacing = totalWidth / (sortedX.length - 1);
-        sortedX.forEach((el, i) => {
-          setElements(prev => prev.map(e =>
-            e.id === el.id ? { ...e, x: sortedX[0].x + spacing * i } : e
-          ));
-        });
-        break;
-      case 'distribute-v':
-        const sortedY = selectedElements.sort((a, b) => a.y - b.y);
-        const totalHeight = sortedY[sortedY.length - 1].y - sortedY[0].y;
-        const spacingY = totalHeight / (sortedY.length - 1);
-        sortedY.forEach((el, i) => {
-          setElements(prev => prev.map(e =>
-            e.id === el.id ? { ...e, y: sortedY[0].y + spacingY * i } : e
-          ));
-        });
-        break;
-    }
-    setSuccessMsg('整列しました');
-  };
-
-  // --- ロック/アンロック ---
-  const toggleLock = () => {
-    setElements(prev => prev.map(el =>
-      selectedIds.includes(el.id) ? { ...el, locked: !el.locked } : el
-    ));
-  };
-
-  // --- 透明度調整 ---
-  const changeOpacity = (value) => {
-    setElements(prev => prev.map(el =>
-      selectedIds.includes(el.id) ? { ...el, opacity: value / 100 } : el
-    ));
-  };
-
-  // --- ズーム ---
-  const handleZoom = (delta) => {
-    const newZoom = Math.max(0.1, Math.min(3, zoom + delta));
-    setZoom(newZoom);
-  };
-
-  const resetZoom = () => {
-    setZoom(1);
-    setPanOffset({ x: 0, y: 0 });
-  };
-
-  // --- プリセット適用 ---
-  const applyPreset = (presetKey) => {
-    const preset = PRESETS[presetKey];
-    const newElements = preset.elements.map(el => ({
-      ...el,
-      id: uuidv4()
-    }));
-    setElements([...elements, ...newElements]);
-    setShowPresetMenu(false);
-    setSuccessMsg(`${preset.name}を適用しました`);
-  };
-
-  // --- 備品カウント ---
-  const getItemCounts = () => {
-    const counts = {};
-    elements.forEach(el => {
-      const name = el.label || el.text || el.shapeType || 'その他';
-      counts[name] = (counts[name] || 0) + 1;
-    });
-    return counts;
-  };
-
-  // --- サーバー操作 ---
-  const saveToServer = async (isAutoSave = false) => {
-    try {
-      const data = {
-        id: currentId,
-        name: projectName,
-        elements,
-        bgImage,
-        bgOpacity,
-        timestamp: new Date().toISOString()
-      };
-      localStorage.setItem(`project_${currentId}`, JSON.stringify(data));
-      if (!isAutoSave) {
-        setSuccessMsg('保存しました');
-        window.history.pushState({}, '', `?id=${currentId}`);
-      }
-      fetchProjectList();
-    } catch (error) {
-      if (!isAutoSave) setErrorMsg('保存に失敗しました');
+    if (type === 'top') {
+      const val = Math.min(...targets.map(el => el.y));
+      setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, y: val } : el));
+    } else if (type === 'bottom') {
+      const val = Math.max(...targets.map(el => el.y));
+      setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, y: val } : el));
+    } else if (type === 'left') {
+      const val = Math.min(...targets.map(el => el.x));
+      setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: val } : el));
+    } else if (type === 'right') {
+      const val = Math.max(...targets.map(el => el.x));
+      setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: val } : el));
+    } else if (type === 'distributeX') {
+      const sorted = [...targets].sort((a,b) => a.x - b.x);
+      const start = sorted[0].x;
+      const end = sorted[sorted.length-1].x;
+      const step = (end - start) / (sorted.length - 1);
+      const newMap = new Map();
+      sorted.forEach((el, i) => newMap.set(el.id, start + step * i));
+      setElements(prev => prev.map(el => newMap.has(el.id) ? { ...el, x: newMap.get(el.id) } : el));
+    } else if (type === 'distributeY') {
+      const sorted = [...targets].sort((a,b) => a.y - b.y);
+      const start = sorted[0].y;
+      const end = sorted[sorted.length-1].y;
+      const step = (end - start) / (sorted.length - 1);
+      const newMap = new Map();
+      sorted.forEach((el, i) => newMap.set(el.id, start + step * i));
+      setElements(prev => prev.map(el => newMap.has(el.id) ? { ...el, y: newMap.get(el.id) } : el));
     }
   };
 
-  const loadFromServer = (id) => {
-    try {
-      const data = localStorage.getItem(`project_${id}`);
-      if (data) {
-        const parsed = JSON.parse(data);
-        setElements(parsed.elements || []);
-        setBgImage(parsed.bgImage || null);
-        setBgOpacity(parsed.bgOpacity || 0.3);
-        setProjectName(parsed.name || '無題のプロジェクト');
-        setCurrentId(id);
-        setHistory([parsed.elements || []]);
-        setHistoryIndex(0);
-        setSuccessMsg('読み込みました');
-        setShowLoadModal(false);
-        window.history.pushState({}, '', `?id=${id}`);
-      } else {
-        setErrorMsg('プロジェクトが見つかりません');
-      }
-    } catch (error) {
-      setErrorMsg('読み込みに失敗しました');
-    }
+  // 回転機能
+  const rotateSelected = (deg) => {
+    setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, rotation: (el.rotation||0) + deg } : el));
   };
 
-  const fetchProjectList = () => {
-    try {
-      const projects = Object.keys(localStorage)
-        .filter(key => key.startsWith('project_'))
-        .map(key => {
-          const data = JSON.parse(localStorage.getItem(key));
-          return { name: data.name + '.json', id: data.id, timestamp: data.timestamp };
-        })
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      setProjectsList(projects);
-    } catch (error) {
-      console.error('プロジェクト一覧の取得に失敗:', error);
-    }
+  // Z順序
+  const moveZ = (dir) => {
+    const targetId = selectedIds[selectedIds.length - 1]; if (!targetId) return;
+    const idx = elements.findIndex(e => e.id === targetId); if (idx === -1) return;
+    const newEls = [...elements];
+    if (dir === 'up' && idx < newEls.length-1) [newEls[idx], newEls[idx+1]] = [newEls[idx+1], newEls[idx]];
+    if (dir === 'down' && idx > 0) [newEls[idx], newEls[idx-1]] = [newEls[idx-1], newEls[idx]];
+    setElements(newEls);
   };
 
-  const newProject = () => {
-    if (confirm('新規プロジェクトを作成しますか？（現在の内容は保存されません）')) {
-      setElements([]);
-      setBgImage(null);
-      setSelectedIds([]);
-      setCurrentId(uuidv4());
-      setProjectName("無題のプロジェクト");
-      setHistory([[]]);
-      setHistoryIndex(0);
-      window.history.pushState({}, '', window.location.pathname);
-      setSuccessMsg('新規プロジェクトを作成しました');
-    }
+  // 十字キー移動
+  const moveSelection = (dx, dy) => {
+    setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
   };
 
-  // --- 出力処理 ---
-  const handleExport = async (format) => {
-    try {
-      setShowExportModal(false);
-      
-      if (format === 'PPTX') {
-        const pptx = new PptxGenJS();
-        const slide = pptx.addSlide();
-        const dataURL = stageRef.current.toDataURL({ pixelRatio: 2 });
-        slide.addImage({ data: dataURL, x: 0, y: 0, w: 10, h: 7.07 });
-        await pptx.writeFile({ fileName: `${projectName}.pptx` });
-        setSuccessMsg('PowerPointをエクスポートしました');
-      } else if (format === 'PDF') {
-        const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-        const dataURL = stageRef.current.toDataURL({ pixelRatio: 2 });
-        pdf.addImage(dataURL, 'PNG', 0, 0, 297, 210);
-        pdf.save(`${projectName}.pdf`);
-        setSuccessMsg('PDFをエクスポートしました');
-      } else if (format === 'JPG') {
-        const dataURL = stageRef.current.toDataURL({ pixelRatio: 3, mimeType: 'image/jpeg', quality: 1 });
-        const link = document.createElement('a');
-        link.download = `${projectName}.jpg`;
-        link.href = dataURL;
-        link.click();
-        setSuccessMsg('画像をエクスポートしました');
-      } else if (format === 'EXCEL') {
-        const counts = getItemCounts();
-        const data = Object.entries(counts).map(([name, count]) => ({ 品目: name, 数量: count }));
-        const ws = XLSX.utils.json_to_sheet(data);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "備品リスト");
-        XLSX.writeFile(wb, `${projectName}_備品リスト.xlsx`);
-        setSuccessMsg('Excelをエクスポートしました');
-      }
-    } catch (error) {
-      setErrorMsg('エクスポートに失敗しました');
-    }
-  };
+  /**
+   * ==========================================================================
+   * 6. サーバー連携 & ファイル処理
+   * ==========================================================================
+   */
 
-  // --- ファイルアップロード ---
-  const handleFileUpload = (e) => {
+  // 背景画像アップロード (FileReaderの安全利用)
+  const handleBgImport = (e) => {
     const file = e.target.files[0];
-    if (file && file.type.startsWith('image/')) {
+    if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => {
-        setBgImage(event.target.result);
-        setSuccessMsg('背景画像を設定しました');
-      };
+      reader.onload = () => setBgImage(reader.result);
       reader.readAsDataURL(file);
     }
   };
 
-  // --- アセットリスト ---
-  const AssetListContent = () => {
-    const filteredAssets = allAssets.filter(asset =>
-      asset.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      asset.folder.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-
-    const groupedAssets = filteredAssets.reduce((acc, asset) => {
-      if (!acc[asset.folder]) acc[asset.folder] = [];
-      acc[asset.folder].push(asset);
-      return acc;
-    }, {});
-
-    return (
-      <div className="space-y-4">
-        <div className="sticky top-0 bg-white dark:bg-slate-800 z-10 pb-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-            <input
-              type="text"
-              placeholder="アイテムを検索..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 border border-slate-200 dark:border-slate-600 rounded-xl bg-slate-50 dark:bg-slate-700 focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
-            />
-          </div>
-        </div>
-        
-        {Object.entries(groupedAssets).map(([folder, items]) => (
-          <div key={folder}>
-            <h3 className="font-bold text-sm text-slate-600 dark:text-slate-300 mb-2 px-2 flex items-center gap-2">
-              <Music size={14} className="text-indigo-500" />
-              {folder}
-            </h3>
-            <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-              {items.map((asset) => (
-                <button
-                  key={asset.src}
-                  onClick={() => addImage(asset.src, asset.name, folder)}
-                  className="aspect-square p-3 border border-slate-200 dark:border-slate-600 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition group bg-white dark:bg-slate-700"
-                  title={asset.name}
-                >
-                  <img src={asset.src} alt={asset.name} className="w-full h-full object-contain group-hover:scale-110 transition" />
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
+  const saveToServer = async () => {
+    if(!currentId) return alert("IDを入力してください");
+    try {
+      const res = await fetch('/api/save', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ id: currentId, name: projectName, elements, bgImage })
+      });
+      if (res.ok) {
+        setSuccessMsg(`保存完了 (ID: ${currentId})`);
+        const newUrl = `${window.location.pathname}?id=${currentId}`;
+        window.history.pushState({ path: newUrl }, '', newUrl);
+        fetchProjectList();
+      } else {
+        const err = await res.json();
+        setErrorMsg(`保存失敗: ${err.error || "Unknown"}`);
+      }
+    } catch(e) { setErrorMsg("通信エラー"); }
   };
 
-  return (
-    <div className={`h-screen flex flex-col ${theme === 'dark' ? 'dark bg-slate-900' : 'bg-slate-50'}`}>
-      {/* ヘッダー */}
-      <header className="h-16 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 dark:from-indigo-900 dark:via-purple-900 dark:to-pink-900 shadow-xl flex items-center justify-between px-4 z-50">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 text-white">
-            <Music size={28} className="animate-pulse" />
-            <h1 className="font-black text-xl hidden md:block tracking-tight">StageArranger Pro</h1>
-          </div>
-          <input
-            type="text"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            className="bg-white/20 backdrop-blur text-white placeholder-white/60 px-4 py-2 rounded-lg border border-white/30 focus:ring-2 focus:ring-white/50 focus:border-transparent transition w-48 md:w-64 font-medium"
-            placeholder="プロジェクト名"
-          />
-        </div>
+  const loadFromServer = async (targetId) => {
+    if(!targetId) return;
+    try {
+      const res = await fetch(`/api/load?id=${targetId}`);
+      if (res.ok) {
+        const data = await res.json();
+        setCurrentId(data.id); setProjectName(data.name || "無題");
+        setElements(data.elements || []); setBgImage(data.bgImage || null);
+        setShowLoadModal(false);
+        setSuccessMsg(`読み込み成功: ${data.name}`);
+      } else setErrorMsg("プロジェクトが見つかりません");
+    } catch (e) { setErrorMsg("読み込みエラー"); }
+  };
+
+  const fetchProjectList = async () => {
+    try {
+      const res = await fetch('/api/list');
+      if (res.ok) setProjectsList(await res.json());
+    } catch(e) {}
+  };
+
+  // URL共有
+  const handleShare = () => {
+    const url = `${window.location.origin}${window.location.pathname}?id=${currentId}`;
+    navigator.clipboard.writeText(url);
+    setSuccessMsg("共有URLをコピーしました！");
+    setCopied(true);
+    setTimeout(()=>setCopied(false), 2000);
+  };
+
+  // エクスポート (A4白紙付き)
+  const handleExport = (type) => {
+    const stage = stageRef.current;
+    const fileName = `${projectName}_${currentId}`;
+    setSelectedIds([]); setSelectionBox(null);
+
+    setTimeout(() => {
+      const dataURL = stage.toDataURL({ pixelRatio: 3, mimeType: type==='JPG'?'image/jpeg':'image/png', quality: 1 });
+
+      if (type === 'PPTX') {
+        const pptx = new PptxGenJS();
+        const slide = pptx.addSlide();
+        const pxToInch = 0.010416; // 96dpi
         
-        <div className="hidden md:flex items-center gap-2">
-          <button onClick={undo} disabled={historyIndex === 0} className="toolbar-btn" title="元に戻す (Ctrl+Z)">
-            <Undo size={18} />
-          </button>
-          <button onClick={redo} disabled={historyIndex === history.length - 1} className="toolbar-btn" title="やり直す (Ctrl+Y)">
-            <Redo size={18} />
-          </button>
-          <div className="w-px h-6 bg-white/30" />
-          <button onClick={() => setShowCounter(!showCounter)} className="toolbar-btn" title="備品集計">
-            <List size={18} />
-          </button>
-          <button onClick={() => setShowLayersPanel(!showLayersPanel)} className="toolbar-btn" title="レイヤー">
-            <Layers size={18} />
-          </button>
-          <button onClick={() => setShowSettingsPanel(!showSettingsPanel)} className="toolbar-btn" title="設定">
-            <Settings size={18} />
-          </button>
-          <div className="w-px h-6 bg-white/30" />
-          <button onClick={newProject} className="toolbar-btn" title="新規">
-            <Plus size={18} />
-          </button>
-          <button onClick={() => setShowLoadModal(true)} className="toolbar-btn" title="開く">
-            <FolderOpen size={18} />
-          </button>
-          <button onClick={() => setShowExportModal(true)} className="toolbar-btn" title="エクスポート">
-            <Share2 size={18} />
-          </button>
-          <button onClick={() => saveToServer()} className="bg-white text-indigo-600 px-4 py-2 rounded-lg font-bold shadow-lg hover:shadow-xl transition active:scale-95 flex items-center gap-2" title="保存 (Ctrl+S)">
-            <Save size={18} />
-            <span>保存</span>
-          </button>
-        </div>
+        // 白背景を追加
+        slide.addShape(pptx.ShapeType.rect, { x:0, y:0, w:11.69, h:8.27, fill:'FFFFFF' });
+        
+        slide.addText(projectName, { x:0.2, y:0.2, fontSize:18 });
 
-        <div className="md:hidden flex items-center gap-2">
-          <button onClick={undo} disabled={historyIndex === 0} className="toolbar-btn-mobile">
-            <Undo size={20} />
-          </button>
-          <button onClick={redo} disabled={historyIndex === history.length - 1} className="toolbar-btn-mobile">
-            <Redo size={20} />
-          </button>
-          <button onClick={() => saveToServer()} className="bg-white text-indigo-600 px-3 py-2 rounded-lg font-bold">
-            <Save size={20} />
-          </button>
-        </div>
-      </header>
+        // 要素を個別に配置
+        elements.forEach(el => {
+           const w = (el.type==='text'?100:80) * (el.scaleX||1) * pxToInch;
+           const h = (el.type==='text'?30:80) * (el.scaleY||1) * pxToInch;
+           const x = (el.x * pxToInch) - (w/2);
+           const y = (el.y * pxToInch) - (h/2);
+           
+           if(el.type === 'image') {
+             slide.addImage({ path: el.src, x, y, w, h, rotate: el.rotation||0 });
+             if(el.label) slide.addText(el.label, { x, y:y+h, fontSize:9, color:'0000FF', align:'center' });
+           } else {
+             slide.addText(el.text, { x, y, fontSize:12, rotate:el.rotation||0 });
+           }
+        });
+        pptx.writeFile({ fileName: `${fileName}.pptx` });
+      } 
+      else if (type === 'PDF') {
+        const doc = new jsPDF('l', 'px', [STAGE_WIDTH, STAGE_HEIGHT]);
+        doc.addImage(dataURL, 'PNG', 0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+        doc.save(`${fileName}.pdf`);
+      }
+      else if (type === 'JPG') {
+        const link = document.createElement('a'); link.download = `${fileName}.jpg`; link.href = dataURL; link.click();
+      }
+      setShowExportModal(false);
+    }, 100);
+  };
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* サイドバー */}
-        {!sidebarCollapsed && (
-          <aside className="hidden lg:flex flex-col w-80 bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 shadow-lg">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700">
-              <h2 className="font-bold text-lg text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                <ImageIcon size={20} className="text-indigo-500" />
-                アイテム
-              </h2>
-            </div>
-            
-            <div className="p-4 space-y-3 border-b border-slate-200 dark:border-slate-700">
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={addText} className="tool-btn">
-                  <Type size={18} />
-                  <span>テキスト</span>
-                </button>
-                <button onClick={() => addShape('rect')} className="tool-btn">
-                  <Square size={18} />
-                  <span>四角形</span>
-                </button>
-                <button onClick={() => addShape('circle')} className="tool-btn">
-                  <CircleIcon size={18} />
-                  <span>円</span>
-                </button>
-                <button onClick={() => addShape('arrow')} className="tool-btn">
-                  <ArrowRight size={18} />
-                  <span>矢印</span>
-                </button>
-                <button onClick={() => addShape('star')} className="tool-btn">
-                  <Star size={18} />
-                  <span>星</span>
-                </button>
-                <button onClick={() => addShape('line')} className="tool-btn">
-                  <Minus size={18} />
-                  <span>線</span>
-                </button>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium text-slate-600 dark:text-slate-300">カラー:</label>
-                <input
-                  type="color"
-                  value={colorPicker}
-                  onChange={(e) => setColorPicker(e.target.value)}
-                  className="w-12 h-10 rounded-lg border-2 border-slate-200 dark:border-slate-600 cursor-pointer"
-                />
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">{colorPicker}</span>
-              </div>
-            </div>
-            
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-              <AssetListContent />
-            </div>
-          </aside>
-        )}
+  /**
+   * ==========================================================================
+   * 7. キーボードショートカット
+   * ==========================================================================
+   */
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedIds.length > 0) { setElements(prev => prev.filter(el => !selectedIds.includes(el.id))); setSelectedIds([]); }
+      }
+      
+      const step = e.shiftKey ? 10 : 1;
+      const move = (dx, dy) => setElements(prev => prev.map(el => selectedIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
+      
+      if (e.key === 'ArrowUp') move(0, -step);
+      if (e.key === 'ArrowDown') move(0, step);
+      if (e.key === 'ArrowLeft') move(-step, 0);
+      if (e.key === 'ArrowRight') move(step, 0);
+      
+      // Ctrl+C / Ctrl+V
+      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+        const targets = elements.filter(el => selectedIds.includes(el.id));
+        if (targets.length > 0) { setClipboard(targets); setSuccessMsg(`${targets.length}個コピー`); }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+        if (clipboard.length > 0) {
+          const newItems = clipboard.map(item => ({ ...item, id: uuidv4(), x: item.x + 20, y: item.y + 20 }));
+          setElements(prev => [...prev, ...newItems]);
+          setSelectedIds(newItems.map(i => i.id));
+          setSuccessMsg('貼り付けました');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedIds, elements, clipboard]);
 
-        {/* サイドバー切り替えボタン */}
-        <button
-          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          className="hidden lg:flex items-center justify-center w-6 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 transition border-r border-slate-300 dark:border-slate-600"
-        >
-          {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+  // --- アセットリストコンポーネント (サイドバー/モバイルメニュー共通) ---
+  const AssetListContent = () => (
+    <div className="space-y-4 pb-20 md:pb-0">
+      {/* プリセットメニュー */}
+      <div className="bg-slate-100 p-2 rounded-xl border border-slate-200">
+        <button onClick={()=>setShowPresetMenu(!showPresetMenu)} className="w-full flex justify-between items-center text-sm font-bold text-slate-700 p-2 hover:bg-white rounded transition">
+          <span className="flex items-center gap-2"><Music size={16}/> 自動配置プリセット</span>
+          <ArrowDown size={14} className={`transition ${showPresetMenu ? 'rotate-180':''}`}/>
         </button>
-
-        {/* メインキャンバスエリア */}
-        <main className="flex-1 flex flex-col overflow-hidden">
-          {/* ツールバー */}
-          <div className="h-14 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between px-4 gap-2 shadow-sm">
-            <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar-thin">
-              {/* 選択ツール */}
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700 rounded-lg p-1">
-                <button
-                  onClick={() => {setSelectedTool('select'); setMultiSelectMode(false);}}
-                  className={`tool-icon-btn ${selectedTool === 'select' && !multiSelectMode ? 'active' : ''}`}
-                  title="選択"
-                >
-                  <MousePointer2 size={18} />
-                </button>
-                <button
-                  onClick={() => {setSelectedTool('select'); setMultiSelectMode(true);}}
-                  className={`tool-icon-btn ${multiSelectMode ? 'active' : ''}`}
-                  title="複数選択"
-                >
-                  <CheckSquare size={18} />
-                </button>
-              </div>
-
-              <div className="w-px h-8 bg-slate-300 dark:bg-slate-600" />
-
-              {/* レイヤー操作 */}
-              <div className="flex items-center gap-1">
-                <button onClick={() => moveZ('top')} disabled={!selectedIds.length} className="tool-icon-btn" title="最前面へ">
-                  <ArrowUp size={18} />
-                </button>
-                <button onClick={() => moveZ('up')} disabled={!selectedIds.length} className="tool-icon-btn" title="前面へ">
-                  <MoveUp size={18} />
-                </button>
-                <button onClick={() => moveZ('down')} disabled={!selectedIds.length} className="tool-icon-btn" title="背面へ">
-                  <MoveDown size={18} />
-                </button>
-                <button onClick={() => moveZ('bottom')} disabled={!selectedIds.length} className="tool-icon-btn" title="最背面へ">
-                  <ArrowDown size={18} />
-                </button>
-              </div>
-
-              <div className="w-px h-8 bg-slate-300 dark:bg-slate-600" />
-
-              {/* 整列 */}
-              <div className="flex items-center gap-1">
-                <button onClick={() => alignElements('left')} disabled={selectedIds.length < 2} className="tool-icon-btn" title="左揃え">
-                  <AlignLeft size={18} />
-                </button>
-                <button onClick={() => alignElements('center-h')} disabled={selectedIds.length < 2} className="tool-icon-btn" title="中央揃え">
-                  <AlignCenterHorizontal size={18} />
-                </button>
-                <button onClick={() => alignElements('right')} disabled={selectedIds.length < 2} className="tool-icon-btn" title="右揃え">
-                  <AlignRight size={18} />
-                </button>
-                <button onClick={() => alignElements('top')} disabled={selectedIds.length < 2} className="tool-icon-btn" title="上揃え">
-                  <AlignStartVertical size={18} />
-                </button>
-                <button onClick={() => alignElements('distribute-h')} disabled={selectedIds.length < 3} className="tool-icon-btn" title="水平分散">
-                  <AlignHorizontalDistributeCenter size={18} />
-                </button>
-                <button onClick={() => alignElements('distribute-v')} disabled={selectedIds.length < 3} className="tool-icon-btn" title="垂直分散">
-                  <AlignVerticalDistributeCenter size={18} />
-                </button>
-              </div>
-
-              <div className="w-px h-8 bg-slate-300 dark:bg-slate-600" />
-
-              {/* 操作 */}
-              <button onClick={copySelected} disabled={!selectedIds.length} className="tool-icon-btn" title="コピー (Ctrl+C)">
-                <Copy size={18} />
-              </button>
-              <button onClick={pasteClipboard} disabled={!clipboard.length} className="tool-icon-btn" title="ペースト (Ctrl+V)">
-                {copied ? <Check size={18} className="text-green-500" /> : <Copy size={18} />}
-              </button>
-              <button onClick={duplicateSelected} disabled={!selectedIds.length} className="tool-icon-btn" title="複製">
-                <Plus size={18} />
-              </button>
-              <button onClick={toggleLock} disabled={!selectedIds.length} className="tool-icon-btn" title="ロック/解除">
-                {elements.some(el => selectedIds.includes(el.id) && el.locked) ? <Lock size={18} /> : <Unlock size={18} />}
-              </button>
-              <button onClick={deleteSelected} disabled={!selectedIds.length} className="tool-icon-btn text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" title="削除 (Delete)">
-                <Trash2 size={18} />
-              </button>
-
-              <div className="w-px h-8 bg-slate-300 dark:bg-slate-600" />
-
-              {/* グループ */}
-              <button onClick={groupSelected} disabled={selectedIds.length < 2} className="tool-icon-btn" title="グループ化 (Ctrl+G)">
-                <GitBranch size={18} />
-              </button>
-              <button onClick={ungroupSelected} disabled={!selectedIds.length} className="tool-icon-btn" title="グループ解除">
-                <GitBranch size={18} className="rotate-180" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {/* ズーム */}
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700 rounded-lg px-2 py-1">
-                <button onClick={() => handleZoom(-0.1)} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded transition">
-                  <ZoomOut size={16} />
-                </button>
-                <span className="text-xs font-mono w-12 text-center text-slate-600 dark:text-slate-300">
-                  {(zoom * 100).toFixed(0)}%
-                </span>
-                <button onClick={() => handleZoom(0.1)} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded transition">
-                  <ZoomIn size={16} />
-                </button>
-                <button onClick={resetZoom} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded transition" title="リセット">
-                  <Home size={16} />
-                </button>
-              </div>
-
-              {/* テーマ切り替え */}
-              <button
-                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                className="p-2 bg-slate-100 dark:bg-slate-700 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 transition"
-                title="テーマ切り替え"
-              >
-                {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
-              </button>
-            </div>
+        {showPresetMenu && (
+          <div className="mt-2 space-y-1 pl-2 animate-in slide-in-from-top-2">
+            <button onClick={()=>applyPreset('orchestra')} className="w-full text-left p-2 text-xs hover:bg-indigo-50 text-indigo-700 rounded">🎻 フルオーケストラ</button>
+            <button onClick={()=>applyPreset('brassband')} className="w-full text-left p-2 text-xs hover:bg-orange-50 text-orange-700 rounded">🎺 吹奏楽 (小編成)</button>
+            <button onClick={()=>applyPreset('bigband')} className="w-full text-left p-2 text-xs hover:bg-pink-50 text-pink-700 rounded">🎷 ビッグバンド</button>
           </div>
-
-          {/* ステータス/通知バー */}
-          {(errorMsg || successMsg) && (
-            <div className={`px-4 py-2 text-sm flex items-center gap-2 ${
-              errorMsg 
-                ? 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border-b border-red-100 dark:border-red-800' 
-                : 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 border-b border-green-100 dark:border-green-800'
-            }`}>
-              {errorMsg ? <AlertTriangle size={16} /> : <Check size={16} />}
-              <span>{errorMsg || successMsg}</span>
-            </div>
-          )}
-
-          {/* キャンバス */}
-          <div className="flex-1 bg-slate-200 dark:bg-slate-900 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative" ref={containerRef}>
-            {/* プリセットボタン */}
-            <div className="absolute top-4 right-4 z-30">
-              <button
-                onClick={() => setShowPresetMenu(!showPresetMenu)}
-                className="bg-white dark:bg-slate-800 shadow-xl rounded-xl px-4 py-2 flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200 hover:shadow-2xl transition"
-              >
-                <Wand2 size={18} className="text-purple-500" />
-                <span className="hidden md:inline">プリセット</span>
-              </button>
-              
-              {showPresetMenu && (
-                <div className="absolute right-0 top-full mt-2 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-in zoom-in-95 w-64">
-                  {Object.entries(PRESETS).map(([key, preset]) => (
-                    <button
-                      key={key}
-                      onClick={() => applyPreset(key)}
-                      className="w-full px-4 py-3 text-left hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition flex items-center gap-3 border-b border-slate-100 dark:border-slate-700 last:border-0"
-                    >
-                      <preset.icon size={20} className="text-indigo-500" />
-                      <span className="font-medium text-slate-700 dark:text-slate-200">{preset.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* A4用紙エリア */}
-            <div 
-              className="bg-white dark:bg-slate-800 shadow-2xl relative transition-transform"
-              style={{ 
-                width: 1189 * zoom, 
-                height: 841 * zoom,
-                transform: `translate(${panOffset.x}px, ${panOffset.y}px)`
-              }}
-            >
-              <Stage 
-                width={1189} 
-                height={841} 
-                ref={stageRef}
-                scaleX={zoom}
-                scaleY={zoom}
-                onMouseDown={handleStageMouseDown} 
-                onMouseMove={handleStageMouseMove} 
-                onMouseUp={handleStageMouseUp}
-                onTouchStart={handleStageMouseDown} 
-                onTouchMove={handleStageMouseMove} 
-                onTouchEnd={handleStageMouseUp}
-              >
-                <Layer>
-                  {/* 背景 */}
-                  <Rect 
-                    x={0} 
-                    y={0} 
-                    width={1189} 
-                    height={841} 
-                    fill={theme === 'dark' ? '#1e293b' : 'white'}
-                    listening={false}
-                  />
-                  
-                  {/* 背景画像 */}
-                  {bgImage && <BackgroundImage src={bgImage} opacity={bgOpacity} />}
-                  
-                  {/* グリッド */}
-                  {showGrid && [...Array(Math.ceil(1189/gridSize))].map((_, i) => (
-                    <Line 
-                      key={'v'+i} 
-                      points={[i*gridSize, 0, i*gridSize, 841]} 
-                      stroke={theme === 'dark' ? '#334155' : '#f3f4f6'}
-                      strokeWidth={1} 
-                      listening={false}
-                    />
-                  ))}
-                  {showGrid && [...Array(Math.ceil(841/gridSize))].map((_, i) => (
-                    <Line 
-                      key={'h'+i} 
-                      points={[0, i*gridSize, 1189, i*gridSize]} 
-                      stroke={theme === 'dark' ? '#334155' : '#f3f4f6'}
-                      strokeWidth={1} 
-                      listening={false}
-                    />
-                  ))}
-                  
-                  {/* アイテム */}
-                  {elements.map((el) => (
-                    <StageElement 
-                      key={el.id} 
-                      data={el} 
-                      isSelected={selectedIds.includes(el.id)} 
-                      onSelect={() => handleSelect(el.id)} 
-                      onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))}
-                      theme={theme}
-                    />
-                  ))}
-                  
-                  {/* 範囲選択ボックス */}
-                  {selectionBox && (
-                    <Rect 
-                      x={Math.min(selectionBox.x1, selectionBox.x2)} 
-                      y={Math.min(selectionBox.y1, selectionBox.y2)}
-                      width={Math.abs(selectionBox.x2 - selectionBox.x1)} 
-                      height={Math.abs(selectionBox.y2 - selectionBox.y1)}
-                      fill="rgba(99, 102, 241, 0.2)" 
-                      stroke="#6366f1"
-                      strokeWidth={2}
-                      listening={false}
-                    />
-                  )}
-                  
-                  <Transformer 
-                    ref={transformerRef} 
-                    boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox}
-                    borderStroke="#6366f1"
-                    anchorStroke="#6366f1"
-                    anchorFill="#ffffff"
-                    anchorSize={8}
-                  />
-                </Layer>
-              </Stage>
-            </div>
-
-            {/* モバイルD-pad */}
-            {selectedIds.length > 0 && (
-              <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/95 dark:bg-slate-800/95 backdrop-blur p-2 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50 animate-in zoom-in">
-                <button onClick={() => moveSelection(0, -10)} className="dpad-btn">
-                  <ArrowUp size={20} />
-                </button>
-                <div className="flex gap-2">
-                  <button onClick={() => moveSelection(-10, 0)} className="dpad-btn">
-                    <ArrowLeft size={20} />
-                  </button>
-                  <button onClick={() => rotateSelected()} className="dpad-btn bg-indigo-50 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400">
-                    <RotateCw size={20} />
-                  </button>
-                  <button onClick={() => moveSelection(10, 0)} className="dpad-btn">
-                    <ArrowRight size={20} />
-                  </button>
-                </div>
-                <button onClick={() => moveSelection(0, 10)} className="dpad-btn">
-                  <ArrowDown size={20} />
-                </button>
-              </div>
-            )}
-          </div>
-        </main>
-
-        {/* 備品カウンターパネル */}
-        {showCounter && (
-          <aside className="hidden md:flex flex-col w-64 bg-white dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 shadow-lg animate-in slide-in-from-right">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <h3 className="font-bold text-lg flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                <List size={18} className="text-indigo-500" />
-                備品集計
-              </h3>
-              <button onClick={() => setShowCounter(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
-              {Object.entries(getItemCounts()).map(([name, count]) => (
-                <div key={name} className="flex justify-between items-center p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-100 dark:border-slate-600">
-                  <span className="truncate flex-1 text-sm text-slate-700 dark:text-slate-200">{name}</span>
-                  <span className="font-bold bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 px-3 py-1 rounded-full text-sm ml-2">
-                    {count}
-                  </span>
-                </div>
-              ))}
-              {Object.keys(getItemCounts()).length === 0 && (
-                <p className="text-center text-slate-400 dark:text-slate-500 py-8">アイテムがありません</p>
-              )}
-            </div>
-          </aside>
-        )}
-
-        {/* レイヤーパネル */}
-        {showLayersPanel && (
-          <aside className="hidden md:flex flex-col w-64 bg-white dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 shadow-lg animate-in slide-in-from-right">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <h3 className="font-bold text-lg flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                <Layers size={18} className="text-purple-500" />
-                レイヤー
-              </h3>
-              <button onClick={() => setShowLayersPanel(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-              {[...elements].reverse().map((el, index) => (
-                <button
-                  key={el.id}
-                  onClick={() => handleSelect(el.id)}
-                  className={`w-full p-3 text-left rounded-lg transition flex items-center justify-between ${
-                    selectedIds.includes(el.id)
-                      ? 'bg-indigo-100 dark:bg-indigo-900/50 border-2 border-indigo-500'
-                      : 'bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <span className="text-sm truncate text-slate-700 dark:text-slate-200">
-                    {el.label || el.text || el.shapeType || `アイテム ${elements.length - index}`}
-                  </span>
-                  {el.locked && <Lock size={14} className="text-slate-400" />}
-                </button>
-              ))}
-            </div>
-          </aside>
-        )}
-
-        {/* 設定パネル */}
-        {showSettingsPanel && (
-          <aside className="hidden md:flex flex-col w-80 bg-white dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 shadow-lg animate-in slide-in-from-right">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <h3 className="font-bold text-lg flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                <Settings size={18} className="text-orange-500" />
-                設定
-              </h3>
-              <button onClick={() => setShowSettingsPanel(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
-              {/* グリッド設定 */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-sm text-slate-600 dark:text-slate-300">グリッド</h4>
-                <label className="flex items-center justify-between">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">表示</span>
-                  <input
-                    type="checkbox"
-                    checked={showGrid}
-                    onChange={(e) => setShowGrid(e.target.checked)}
-                    className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                </label>
-                <label className="flex items-center justify-between">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">スナップ</span>
-                  <input
-                    type="checkbox"
-                    checked={snapToGrid}
-                    onChange={(e) => setSnapToGrid(e.target.checked)}
-                    className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">サイズ: {gridSize}px</span>
-                  <input
-                    type="range"
-                    min="10"
-                    max="100"
-                    step="10"
-                    value={gridSize}
-                    onChange={(e) => setGridSize(parseInt(e.target.value))}
-                    className="w-full mt-1"
-                  />
-                </label>
-              </div>
-
-              {/* 背景設定 */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-sm text-slate-600 dark:text-slate-300">背景</h4>
-                <label className="block">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">画像をアップロード</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileUpload}
-                    className="block w-full text-sm mt-1 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-indigo-50 dark:file:bg-indigo-900/50 file:text-indigo-700 dark:file:text-indigo-300 file:font-medium hover:file:bg-indigo-100 dark:hover:file:bg-indigo-900"
-                  />
-                </label>
-                {bgImage && (
-                  <>
-                    <label className="block">
-                      <span className="text-sm text-slate-600 dark:text-slate-300">透明度: {Math.round(bgOpacity * 100)}%</span>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={bgOpacity * 100}
-                        onChange={(e) => setBgOpacity(parseInt(e.target.value) / 100)}
-                        className="w-full mt-1"
-                      />
-                    </label>
-                    <button
-                      onClick={() => {setBgImage(null); setSuccessMsg('背景画像を削除しました');}}
-                      className="w-full bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 px-4 py-2 rounded-lg font-medium hover:bg-red-100 dark:hover:bg-red-900/30 transition"
-                    >
-                      背景画像を削除
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {/* 選択アイテムの設定 */}
-              {selectedIds.length > 0 && (
-                <div className="space-y-3">
-                  <h4 className="font-bold text-sm text-slate-600 dark:text-slate-300">
-                    選択中のアイテム ({selectedIds.length})
-                  </h4>
-                  <label className="block">
-                    <span className="text-sm text-slate-600 dark:text-slate-300">
-                      透明度: {Math.round((elements.find(el => selectedIds.includes(el.id))?.opacity || 1) * 100)}%
-                    </span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={(elements.find(el => selectedIds.includes(el.id))?.opacity || 1) * 100}
-                      onChange={(e) => changeOpacity(parseInt(e.target.value))}
-                      className="w-full mt-1"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {/* その他設定 */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-sm text-slate-600 dark:text-slate-300">その他</h4>
-                <label className="flex items-center justify-between">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">自動保存</span>
-                  <input
-                    type="checkbox"
-                    checked={autoSave}
-                    onChange={(e) => setAutoSave(e.target.checked)}
-                    className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                </label>
-              </div>
-            </div>
-          </aside>
         )}
       </div>
 
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => {const t=prompt("テキスト:"); if(t) {setElements([...elements, {id:uuidv4(), type:'text', text:t, x:STAGE_WIDTH/2, y:STAGE_HEIGHT/2}]); setShowMobileMenu(false);}}} 
+          className="py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-indigo-700 shadow transition">
+          <Type size={16}/> 文字追加
+        </button>
+        <label className="flex items-center justify-center gap-2 w-full py-3 bg-white border border-dashed border-slate-300 rounded-xl text-xs font-bold text-slate-500 cursor-pointer hover:bg-slate-50 transition">
+          <Upload size={16}/> 下絵読込
+          <input type="file" accept="image/*" className="hidden" onChange={handleBgImport}/>
+        </label>
+      </div>
+
+      {Object.entries(assets).map(([folder, items]) => (
+        <details key={folder} className="group">
+          <summary className="flex items-center justify-between cursor-pointer p-3 hover:bg-slate-50 rounded-lg font-bold text-xs text-slate-600 uppercase tracking-widest transition select-none">
+            <span className="flex items-center gap-2"><FolderOpen size={14} className="text-slate-400"/> {folder}</span>
+            <span className="text-[10px] bg-slate-100 px-2 py-0.5 rounded-full text-slate-400">{items.length}</span>
+          </summary>
+          <div className="grid grid-cols-4 md:grid-cols-3 gap-2 pl-2 mt-1 pb-2">
+            {items.map(item => (
+              <button key={item.name} 
+                onClick={() => {setElements([...elements, { id:uuidv4(), type:'image', src:item.src, label:item.name, x:STAGE_WIDTH/2, y:STAGE_HEIGHT/2, rotation:0 }]); setShowMobileMenu(false);}}
+                className="aspect-square flex flex-col items-center justify-center bg-white border border-slate-100 rounded-xl p-1 shadow-sm hover:border-indigo-500 hover:shadow-md transition active:scale-95 group/item relative">
+                <img src={item.src} className="w-full h-8 object-contain mb-1" />
+                <span className="text-[8px] truncate w-full text-center text-slate-400 group-hover/item:text-indigo-600">{item.name}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen bg-[#F8FAFC] font-sans text-slate-800 overflow-hidden flex-col md:flex-row">
+      
+      {/* PCサイドバー */}
+      <aside className="hidden md:flex w-80 bg-white border-r border-slate-200 flex-col z-20 shadow-xl">
+        <div className="p-5 border-b"><h1 className="font-extrabold text-xl text-indigo-600 flex items-center gap-2"><Layout size={24}/> StagePro <span className="text-[10px] bg-slate-100 px-2 rounded text-slate-400">v3.0</span></h1></div>
+        <div className="flex-1 overflow-y-auto p-3 custom-scrollbar"><AssetListContent /></div>
+      </aside>
+
+      {/* メインエリア */}
+      <main className="flex-1 flex flex-col relative h-full">
+        <header className="h-16 bg-white/90 backdrop-blur-md border-b px-4 flex items-center justify-between z-10 shrink-0">
+          <div className="flex items-center gap-2 overflow-hidden flex-1">
+             <input value={projectName} onChange={e=>setProjectName(e.target.value)} className="text-xl font-bold bg-transparent outline-none w-32 md:w-64 placeholder-slate-300 truncate" placeholder="プロジェクト名"/>
+             <div className="flex items-center gap-1 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200 text-xs shrink-0 max-w-[200px] min-w-[140px]">
+               <span className="font-mono text-slate-500 hidden md:inline">ID:</span>
+               <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none cursor-default truncate" />
+             </div>
+             <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 shrink-0" title="共有URLをコピー"><Link size={16}/></button>
+          </div>
+          <div className="flex items-center gap-1 md:gap-3 shrink-0">
+             {selectedIds.length > 0 && (
+               <div className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-lg mr-2 animate-in fade-in">
+                 <button onClick={()=>alignElements('top')} className="p-1.5 hover:bg-white rounded" title="上揃え"><AlignStartVertical size={18}/></button>
+                 <button onClick={()=>alignElements('distributeX')} className="p-1.5 hover:bg-white rounded" title="等間隔"><AlignHorizontalDistributeCenter size={18}/></button>
+                 <button onClick={()=>rotateSelected(45)} className="p-1.5 hover:bg-white rounded" title="回転"><RotateCw size={18}/></button>
+               </div>
+             )}
+             <button onClick={()=>setShowCounter(!showCounter)} className={`btn-secondary ${showCounter?'bg-slate-200':''}`} title="備品リスト"><List size={18}/></button>
+             <button onClick={() => {fetchProjectList(); setShowLoadModal(true)}} className="btn-secondary"><Search size={18}/> <span className="hidden md:inline">読込</span></button>
+             <button onClick={() => setShowExportModal(true)} className="btn-secondary"><Share2 size={18}/> <span className="hidden md:inline">出力</span></button>
+             <button onClick={saveToServer} className="btn-primary"><Save size={18}/> <span className="hidden md:inline">保存</span></button>
+          </div>
+        </header>
+
+        {/* トースト通知 */}
+        {(errorMsg || successMsg) && (
+          <div className={`absolute top-20 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full shadow-xl z-50 flex items-center gap-2 animate-in slide-in-from-top-4 ${errorMsg ? 'bg-red-500 text-white' : 'bg-slate-800 text-white'}`}>
+            {errorMsg ? <AlertTriangle size={18}/> : <Check size={18}/>}
+            <span className="font-bold text-sm">{errorMsg || successMsg}</span>
+            <button onClick={()=>{setErrorMsg(null);setSuccessMsg(null)}}><X size={14} className="opacity-50 hover:opacity-100"/></button>
+          </div>
+        )}
+
+        {/* 備品カウンター */}
+        {showCounter && (
+          <div className="absolute top-20 right-4 z-40 bg-white/90 backdrop-blur shadow-2xl border border-slate-200 rounded-xl p-4 w-72 max-h-[60vh] overflow-y-auto animate-in fade-in zoom-in-95">
+            <div className="flex justify-between items-center mb-3 pb-2 border-b">
+              <h3 className="font-bold text-sm flex items-center gap-2 text-slate-700"><List size={16} className="text-indigo-500"/> 備品集計</h3>
+              <button onClick={()=>setShowCounter(false)}><X size={16} className="text-slate-400 hover:text-slate-700"/></button>
+            </div>
+            <div className="space-y-1">
+              {Object.entries(elements.reduce((acc, el) => {
+                const key = el.label || el.name || (el.type === 'text' ? 'テキスト' : '不明');
+                acc[key] = (acc[key] || 0) + 1;
+                return acc;
+              }, {})).map(([name, count]) => (
+                <div key={name} className="flex justify-between text-xs py-1.5 border-b border-slate-50 last:border-0 hover:bg-slate-50 px-1 rounded">
+                  <span className="truncate w-48 text-slate-600">{name}</span>
+                  <span className="font-bold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full min-w-[24px] text-center">{count}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* キャンバス */}
+        <div className="flex-1 bg-slate-200 overflow-auto flex justify-center items-center p-8 custom-scrollbar relative">
+          <div className="bg-white shadow-2xl relative" style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}>
+             <Stage 
+               width={STAGE_WIDTH} height={STAGE_HEIGHT} ref={stageRef} 
+               onMouseDown={handleStageMouseDown} onMouseMove={handleStageMouseMove} onMouseUp={handleStageMouseUp}
+               onTouchStart={handleStageMouseDown} onTouchMove={handleStageMouseMove} onTouchEnd={handleStageMouseUp}
+             >
+               <Layer>
+                 {/* A4白紙ベース (出力範囲の目安 & JPEG透過防止) */}
+                 <Rect x={0} y={0} width={STAGE_WIDTH} height={STAGE_HEIGHT} fill="white" listening={false} shadowColor="black" shadowBlur={20} shadowOpacity={0.1}/>
+                 
+                 {/* 背景画像 */}
+                 {bgImage && <BackgroundImage src={bgImage} opacity={bgOpacity}/>}
+                 
+                 {/* グリッド (表示のみ) */}
+                 {showGrid && [...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,STAGE_HEIGHT]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
+                 {showGrid && [...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,STAGE_WIDTH,i*50]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
+                 
+                 {/* アイテム */}
+                 {elements.map((el) => <StageElement key={el.id} data={el} isSelected={selectedIds.includes(el.id)} onSelect={()=>handleSelect(el.id)} onChange={newData => setElements(elements.map(e => e.id === el.id ? newData : e))} />)}
+                 
+                 {/* 範囲選択ボックス */}
+                 {selectionBox && (
+                   <Rect 
+                     x={Math.min(selectionBox.x1, selectionBox.x2)} y={Math.min(selectionBox.y1, selectionBox.y2)}
+                     width={Math.abs(selectionBox.x2 - selectionBox.x1)} height={Math.abs(selectionBox.y2 - selectionBox.y1)}
+                     fill="rgba(79, 70, 229, 0.1)" stroke="#4f46e5" listening={false}
+                   />
+                 )}
+                 <Transformer ref={transformerRef} boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox} />
+               </Layer>
+             </Stage>
+          </div>
+
+          {/* モバイルD-pad */}
+          {selectedIds.length > 0 && (
+            <div className="fixed bottom-24 right-4 md:bottom-8 md:right-8 flex flex-col items-center gap-1 bg-white/90 backdrop-blur p-2 rounded-2xl shadow-xl border border-slate-200 z-50 animate-in zoom-in">
+               <button onClick={()=>moveSelection(0, -10)} className="dpad-btn"><ArrowUp size={20}/></button>
+               <div className="flex gap-2">
+                 <button onClick={()=>moveSelection(-10, 0)} className="dpad-btn"><ArrowLeft size={20}/></button>
+                 <button onClick={()=>rotateSelected(45)} className="dpad-btn bg-indigo-50 text-indigo-600"><RotateCw size={20}/></button>
+                 <button onClick={()=>moveSelection(10, 0)} className="dpad-btn"><ArrowRight size={20}/></button>
+               </div>
+               <button onClick={()=>moveSelection(0, 10)} className="dpad-btn"><ArrowDown size={20}/></button>
+            </div>
+          )}
+        </div>
+      </main>
+
       {/* スマホボトムナビ */}
-      <div className="md:hidden h-16 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-around px-2 z-50 pb-safe shadow-lg">
-        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600 dark:text-indigo-400">
-          <Plus size={24} />
-          <span className="text-[10px] font-bold">追加</span>
-        </button>
-        <button 
-          onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) setSelectedIds([]);}} 
-          className={`nav-btn ${multiSelectMode ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 rounded-xl' : 'text-slate-500 dark:text-slate-400'}`}
-        >
-          {multiSelectMode ? <CheckSquare size={24} /> : <MousePointer2 size={24} />}
-          <span className="text-[10px] font-bold">選択</span>
-        </button>
-        <button 
-          onClick={() => {if(selectedIds.length) moveZ('up');}} 
-          className={`nav-btn ${selectedIds.length ? 'text-slate-600 dark:text-slate-300' : 'text-slate-300 dark:text-slate-600'}`}
-        >
-          <Layers size={24} />
-          <span className="text-[10px] font-bold">前面</span>
-        </button>
-        <button 
-          onClick={deleteSelected}
-          className={`nav-btn ${selectedIds.length ? 'text-red-500 dark:text-red-400' : 'text-slate-300 dark:text-slate-600'}`}
-        >
-          <Trash2 size={24} />
-          <span className="text-[10px] font-bold">削除</span>
-        </button>
+      <div className="md:hidden h-16 bg-white border-t flex items-center justify-around px-2 z-50 pb-safe shadow-2xl">
+        <button onClick={() => setShowMobileMenu(true)} className="nav-btn text-indigo-600"><Plus size={24}/><span className="text-[10px] font-bold">追加</span></button>
+        <button onClick={() => {setMultiSelectMode(!multiSelectMode); if(multiSelectMode) {setSelectedIds([]);}}} className={`nav-btn ${multiSelectMode ? 'text-indigo-600 bg-indigo-50 rounded-xl' : 'text-slate-500'}`}>{multiSelectMode ? <CheckSquare size={24}/> : <MousePointer2 size={24}/>}<span className="text-[10px] font-bold">選択</span></button>
+        <button onClick={() => {if(selectedIds.length) moveZ('up');}} className={`nav-btn ${selectedIds.length ? 'text-slate-600':'text-slate-300'}`}><Layers size={24}/><span className="text-[10px] font-bold">前面</span></button>
+        <button onClick={() => {if(selectedIds.length) {setElements(prev=>prev.filter(e=>!selectedIds.includes(e.id))); setSelectedIds([]);}}} className={`nav-btn ${selectedIds.length ? 'text-red-500':'text-slate-300'}`}><Trash2 size={24}/><span className="text-[10px] font-bold">削除</span></button>
       </div>
 
       {/* モバイルメニュー */}
       {showMobileMenu && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-sm md:hidden animate-in fade-in" onClick={(e) => e.target === e.currentTarget && setShowMobileMenu(false)}>
-          <div className="bg-white dark:bg-slate-800 rounded-t-3xl h-[70vh] flex flex-col animate-in slide-in-from-bottom">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
-              <h2 className="font-bold text-lg text-slate-700 dark:text-slate-200">アイテム追加</h2>
-              <button onClick={() => setShowMobileMenu(false)} className="p-2 bg-slate-100 dark:bg-slate-700 rounded-full">
-                <X size={20} />
-              </button>
-            </div>
-            
-            <div className="p-4 border-b border-slate-200 dark:border-slate-700 grid grid-cols-3 gap-2">
-              <button onClick={() => {addText(); setShowMobileMenu(false);}} className="tool-btn-mobile">
-                <Type size={20} />
-                <span>テキスト</span>
-              </button>
-              <button onClick={() => {addShape('rect'); setShowMobileMenu(false);}} className="tool-btn-mobile">
-                <Square size={20} />
-                <span>四角形</span>
-              </button>
-              <button onClick={() => {addShape('circle'); setShowMobileMenu(false);}} className="tool-btn-mobile">
-                <CircleIcon size={20} />
-                <span>円</span>
-              </button>
-            </div>
-            
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-              <AssetListContent />
-            </div>
+        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-sm md:hidden" onClick={(e) => e.target === e.currentTarget && setShowMobileMenu(false)}>
+          <div className="bg-white rounded-t-3xl h-[60vh] flex flex-col animate-in slide-in-from-bottom">
+            <div className="p-4 border-b flex justify-between items-center"><h2 className="font-bold text-lg text-slate-700">アイテム追加</h2><button onClick={()=>setShowMobileMenu(false)} className="p-2 bg-slate-100 rounded-full"><X size={20}/></button></div>
+            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar"><AssetListContent /></div>
           </div>
         </div>
       )}
 
       {/* 出力モーダル */}
       {showExportModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
-            <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-slate-700 dark:text-slate-200">
-              <Share2 className="text-indigo-600 dark:text-indigo-400" />
-              出力形式
-            </h2>
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
+            <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><Share2 className="text-indigo-600"/> 出力形式</h2>
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => handleExport('PPTX')} className="export-card">
-                <Monitor size={28} className="text-orange-500 mb-2" />
-                <span className="font-bold text-sm text-slate-700 dark:text-slate-200">PowerPoint</span>
-              </button>
-              <button onClick={() => handleExport('PDF')} className="export-card">
-                <FileText size={28} className="text-red-500 mb-2" />
-                <span className="font-bold text-sm text-slate-700 dark:text-slate-200">PDF</span>
-              </button>
-              <button onClick={() => handleExport('JPG')} className="export-card">
-                <ImageIcon size={28} className="text-blue-500 mb-2" />
-                <span className="font-bold text-sm text-slate-700 dark:text-slate-200">JPEG</span>
-              </button>
-              <button onClick={() => handleExport('EXCEL')} className="export-card">
-                <Grid size={28} className="text-green-500 mb-2" />
-                <span className="font-bold text-sm text-slate-700 dark:text-slate-200">Excel</span>
-              </button>
+              <button onClick={()=>handleExport('PPTX')} className="export-card"><Monitor size={24} className="text-orange-500 mb-2"/><span className="font-bold text-sm">PowerPoint</span></button>
+              <button onClick={()=>handleExport('PDF')} className="export-card"><FileText size={24} className="text-red-500 mb-2"/><span className="font-bold text-sm">PDF</span></button>
+              <button onClick={()=>handleExport('JPG')} className="export-card"><ImageIcon size={24} className="text-blue-500 mb-2"/><span className="font-bold text-sm">JPEG</span></button>
+              <button onClick={()=>handleExport('EXCEL')} className="export-card"><Grid size={24} className="text-green-500 mb-2"/><span className="font-bold text-sm">Excel</span></button>
             </div>
-            <button 
-              onClick={() => setShowExportModal(false)} 
-              className="mt-4 w-full py-3 bg-slate-100 dark:bg-slate-700 font-bold rounded-xl text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
-            >
-              キャンセル
-            </button>
+            <button onClick={()=>setShowExportModal(false)} className="mt-4 w-full py-3 bg-slate-100 font-bold rounded-xl text-slate-500">キャンセル</button>
           </div>
         </div>
       )}
 
       {/* 読込モーダル */}
       {showLoadModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl p-6 w-full max-w-md animate-in zoom-in-95">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-slate-700 dark:text-slate-200">プロジェクトを開く</h2>
-              <button onClick={() => setShowLoadModal(false)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="max-h-64 overflow-y-auto mb-4 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-900/50 custom-scrollbar">
-              {projectsList.map(p => (
-                <button 
-                  key={p.id} 
-                  onClick={() => loadFromServer(p.id)} 
-                  className="w-full text-left p-4 text-sm border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 truncate hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition last:border-0 flex items-center justify-between"
-                >
-                  <span className="font-medium text-slate-700 dark:text-slate-200">{p.name.replace('.json', '')}</span>
-                  <span className="text-xs text-slate-400 dark:text-slate-500">
-                    {new Date(p.timestamp).toLocaleDateString('ja-JP')}
-                  </span>
-                </button>
-              ))}
-              {projectsList.length === 0 && (
-                <p className="p-8 text-center text-sm text-slate-400 dark:text-slate-500">保存されたプロジェクトはありません</p>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <input 
-                id="manualId" 
-                placeholder="IDを入力" 
-                className="flex-1 border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 p-3 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              />
-              <button 
-                onClick={() => loadFromServer(document.getElementById('manualId').value)} 
-                className="bg-indigo-600 dark:bg-indigo-500 text-white px-6 rounded-lg text-sm font-bold hover:bg-indigo-700 dark:hover:bg-indigo-600 transition active:scale-95"
-              >
-                読込
-              </button>
-            </div>
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm animate-in zoom-in-95">
+             <div className="flex justify-between items-center mb-4"><h2 className="text-lg font-bold">読込</h2><button onClick={()=>setShowLoadModal(false)}><X size={20}/></button></div>
+             <div className="max-h-48 overflow-y-auto mb-4 border rounded-xl bg-slate-50">
+               {projectsList.map(p => <button key={p.name} onClick={()=>loadFromServer(p.name.replace('.json',''))} className="w-full text-left p-3 text-sm border-b bg-white truncate hover:bg-indigo-50">{p.name.replace('.json','')}</button>)}
+               {projectsList.length===0 && <p className="p-4 text-center text-xs text-slate-400">履歴なし</p>}
+             </div>
+             <div className="flex gap-2">
+               <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
+             </div>
           </div>
         </div>
       )}
 
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap');
-        
-        * {
-          font-family: 'Noto Sans JP', sans-serif;
-        }
-
-        @keyframes slide-in-from-bottom {
-          from { transform: translateY(100%); }
-          to { transform: translateY(0); }
-        }
-        
-        @keyframes slide-in-from-right {
-          from { transform: translateX(100%); }
-          to { transform: translateX(0); }
-        }
-        
-        @keyframes zoom-in-95 {
-          from { transform: scale(0.95); opacity: 0; }
-          to { transform: scale(1); opacity: 1; }
-        }
-        
-        @keyframes fade-in {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-        
-        .animate-in {
-          animation-duration: 0.2s;
-          animation-fill-mode: both;
-        }
-        
-        .slide-in-from-bottom { animation-name: slide-in-from-bottom; }
-        .slide-in-from-right { animation-name: slide-in-from-right; }
-        .zoom-in-95 { animation-name: zoom-in-95; }
-        .fade-in { animation-name: fade-in; }
-        
-        .toolbar-btn {
-          @apply bg-white/10 hover:bg-white/20 text-white px-3 py-2 rounded-lg transition flex items-center gap-1 backdrop-blur active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed;
-        }
-        
-        .toolbar-btn-mobile {
-          @apply bg-white/10 hover:bg-white/20 text-white p-2 rounded-lg transition backdrop-blur active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed;
-        }
-        
-        .tool-btn {
-          @apply flex flex-col items-center justify-center gap-1 p-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition active:scale-95 text-slate-700 dark:text-slate-200;
-        }
-        
-        .tool-btn-mobile {
-          @apply flex flex-col items-center justify-center gap-1 p-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition active:scale-95 text-slate-700 dark:text-slate-200;
-        }
-        
-        .tool-icon-btn {
-          @apply p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition disabled:opacity-30 disabled:cursor-not-allowed text-slate-600 dark:text-slate-300;
-        }
-        
-        .tool-icon-btn.active {
-          @apply bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400;
-        }
-        
-        .export-card {
-          @apply flex flex-col items-center justify-center p-6 border-2 border-slate-200 dark:border-slate-600 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition active:scale-95 bg-white dark:bg-slate-700;
-        }
-        
-        .nav-btn {
-          @apply flex flex-col items-center justify-center w-full h-full active:scale-90 transition;
-        }
-        
-        .dpad-btn {
-          @apply p-3 bg-slate-100 dark:bg-slate-700 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-full active:bg-indigo-200 dark:active:bg-indigo-900 shadow-sm transition border border-slate-200 dark:border-slate-600;
-        }
-        
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 8px;
-          height: 8px;
-        }
-        
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: #CBD5E1;
-          border-radius: 4px;
-        }
-        
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: #94A3B8;
-        }
-        
-        .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: #475569;
-        }
-        
-        .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: #64748b;
-        }
-        
-        .custom-scrollbar-thin::-webkit-scrollbar {
-          width: 4px;
-          height: 4px;
-        }
-        
-        .pb-safe {
-          padding-bottom: env(safe-area-inset-bottom);
-        }
+        .btn-primary { @apply bg-slate-900 text-white px-3 py-2 rounded-full font-bold shadow hover:bg-slate-800 transition flex items-center gap-1 text-xs md:text-sm active:scale-95; }
+        .btn-secondary { @apply bg-white text-slate-600 border border-slate-200 px-3 py-2 rounded-full font-bold shadow-sm hover:bg-slate-50 transition flex items-center gap-1 text-xs md:text-sm active:scale-95; }
+        .export-card { @apply flex flex-col items-center justify-center p-4 border border-slate-200 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 transition active:scale-95 bg-white; }
+        .nav-btn { @apply flex flex-col items-center justify-center w-full h-full active:scale-90 transition; }
+        .dpad-btn { @apply p-3 bg-slate-100 hover:bg-indigo-100 rounded-full active:bg-indigo-200 shadow-sm transition border border-slate-200; }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
       `}</style>
     </div>
   );
