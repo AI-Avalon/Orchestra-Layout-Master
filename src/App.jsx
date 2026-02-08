@@ -6,13 +6,13 @@ import PptxGenJS from "pptxgenjs";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import * as pdfjsLib from 'pdfjs-dist';
-import { 
-  Save, Trash2, MoveUp, MoveDown, Layout, FolderOpen, 
-  Download, FileText, Image as ImageIcon, Type, Search, 
-  Copy, Check, Share2, Monitor, Grid, Upload, Users, X, 
-  Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
+import {
+  Save, Trash2, MoveUp, MoveDown, Layout, FolderOpen,
+  Download, FileText, Image as ImageIcon, Type, Search,
+  Copy, Check, Share2, Monitor, Grid, Upload, Users, X,
+  Plus, Layers, ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
   MousePointer2, CheckSquare, Link, List, AlertTriangle,
-  AlignStartVertical, AlignCenterHorizontal, RotateCw, Music,
+  AlignStartVertical, AlignCenterHorizontal, AlignHorizontalDistributeCenter, RotateCw, Music,
   Undo, Redo, ZoomIn, ZoomOut, Lock, Unlock, Minus,
   ChevronRight, ChevronLeft, Home, Wand2, FileType, Sparkles,
   Palette, RefreshCw
@@ -35,6 +35,16 @@ const GRID_SIZE = 50;
  * 2. ユーティリティ関数 (画像処理・解析)
  * ============================================================================
  */
+
+// Fetchタイムアウト付きラッパー
+const fetchWithTimeout = (url, options = {}, timeout = 10000) => {
+  return Promise.race([
+    fetch(url, options),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Request timeout')), timeout)
+    )
+  ]);
+};
 
 // 画像圧縮処理: メモリクラッシュ防止のため最大サイズを制限してJPEG変換
 const processImageData = (file, maxWidth = 1500) => {
@@ -68,43 +78,55 @@ const processImageData = (file, maxWidth = 1500) => {
 
 // PDFを画像に変換する処理 (1ページ目のみ)
 const processPdfData = async (file) => {
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
-  const page = await pdf.getPage(1);
-  const viewport = page.getViewport({ scale: 1.5 }); // 画質確保のため1.5倍
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  
-  await page.render({ canvasContext: context, viewport: viewport }).promise;
-  return canvas.toDataURL('image/jpeg', 0.75);
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument(arrayBuffer);
+
+    const pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 1.5 }); // 画質確保のため1.5倍
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+
+    const renderContext = {
+      canvasContext: context,
+      viewport: viewport
+    };
+
+    await page.render(renderContext).promise;
+    return canvas.toDataURL('image/jpeg', 0.75);
+  } catch (error) {
+    console.error('PDF processing error:', error);
+    throw new Error('PDFの変換に失敗しました');
+  }
 };
 
-// SVGファイルの自動読み込みと構造化
-const svgModules = import.meta.glob('/src/assets/svg/**/*.svg', { eager: true, as: 'url' });
+// SVGファイルの遅延読み込みと構造化（manifest.jsonベース）
+const SVG_BASE = '/svg';
 
-const parseSvgStructure = () => {
+const parseSvgStructure = (manifest) => {
+  if (!manifest) return { structure: {}, flatList: [] };
+
   const structure = {};
   const flatList = [];
-  
-  Object.keys(svgModules).forEach((path) => {
-    const parts = path.split('/');
-    const fileName = parts.pop().replace('.svg', '');
-    const folderName = parts.pop();
-    const src = svgModules[path];
-    
-    // フォルダ階層用
-    if (!structure[folderName]) structure[folderName] = [];
-    structure[folderName].push({ name: decodeURIComponent(fileName), src });
-    
-    // 検索用フラットリスト
-    flatList.push({ 
-      name: decodeURIComponent(fileName), 
-      folder: decodeURIComponent(folderName), 
-      src 
+
+  Object.entries(manifest).forEach(([folder, files]) => {
+    structure[folder] = files.map(name => ({
+      name: decodeURIComponent(name),
+      src: `${SVG_BASE}/${folder}/${name}.svg`
+    }));
+
+    files.forEach(name => {
+      flatList.push({
+        name: decodeURIComponent(name),
+        folder: decodeURIComponent(folder),
+        src: `${SVG_BASE}/${folder}/${name}.svg`
+      });
     });
   });
+
   return { structure, flatList };
 };
 
@@ -119,18 +141,95 @@ const BackgroundLayer = React.memo(({ src, opacity }) => {
   const [image] = useImage(src);
   if (!src || !image) return null;
   return (
-    <KonvaImage 
-      image={image} 
-      width={A4_WIDTH} 
-      height={A4_HEIGHT} 
-      opacity={opacity} 
-      listening={false} 
+    <KonvaImage
+      image={image}
+      width={A4_WIDTH}
+      height={A4_HEIGHT}
+      opacity={opacity}
+      listening={false}
     />
   );
 });
 
+// グリッドレイヤー (一度だけ描画してキャッシュ)
+const GridLayer = React.memo(() => {
+  const [gridImage, setGridImage] = useState(null);
+
+  useEffect(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = A4_WIDTH;
+    canvas.height = A4_HEIGHT;
+    const ctx = canvas.getContext('2d');
+
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 1;
+
+    // 垂直線 (24本)
+    for (let i = 0; i <= 24; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * GRID_SIZE, 0);
+      ctx.lineTo(i * GRID_SIZE, A4_HEIGHT);
+      ctx.stroke();
+    }
+
+    // 水平線 (17本)
+    for (let i = 0; i <= 17; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, i * GRID_SIZE);
+      ctx.lineTo(A4_WIDTH, i * GRID_SIZE);
+      ctx.stroke();
+    }
+
+    const img = new Image();
+    img.src = canvas.toDataURL();
+    img.onload = () => setGridImage(img);
+  }, []);
+
+  if (!gridImage) return null;
+  return <KonvaImage image={gridImage} listening={false} />;
+});
+
+// 編集モーダル (prompt置き換え)
+const EditModal = ({ show, title, value, onSave, onClose }) => {
+  const [text, setText] = useState(value || '');
+
+  useEffect(() => {
+    setText(value || '');
+  }, [value]);
+
+  if (!show) return null;
+
+  return (
+    <div className="fixed inset-0 z-[99] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="bg-white rounded-2xl p-6 w-full max-w-md animate-in zoom-in-95 shadow-2xl">
+        <h3 className="font-bold text-lg mb-4 text-slate-800">{title}</h3>
+        <input
+          type="text"
+          value={text}
+          onChange={e => setText(e.target.value)}
+          className="w-full border-2 border-slate-300 rounded-lg px-4 py-3 mb-4 focus:border-indigo-500 outline-none text-slate-800"
+          autoFocus
+          onKeyDown={e => {
+            if (e.key === 'Enter') {
+              onSave(text);
+              onClose();
+            } else if (e.key === 'Escape') {
+              onClose();
+            }
+          }}
+          placeholder="入力してください..."
+        />
+        <div className="flex gap-2">
+          <button onClick={() => { onSave(text); onClose(); }} className="flex-1 bg-indigo-600 text-white py-3 rounded-lg font-bold hover:bg-indigo-700 transition active:scale-95">保存</button>
+          <button onClick={onClose} className="flex-1 bg-slate-100 py-3 rounded-lg font-bold text-slate-600 hover:bg-slate-200 transition active:scale-95">キャンセル</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // ステージ上のアイテム (画像/テキスト/図形)
-const StageElement = React.memo(({ data, isSelected, onSelect, onChange }) => {
+const StageElement = React.memo(({ data, isSelected, onSelect, onChange, onEdit }) => {
   const [img] = useImage(data.type === 'image' ? data.src : null);
   const shapeRef = useRef();
 
@@ -139,24 +238,20 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange }) => {
   if (data.type === 'image' && img) {
     const maxSize = 80;
     const ratio = img.width / img.height;
-    if (ratio >= 1) { 
-      width = maxSize; 
-      height = maxSize / ratio; 
-    } else { 
-      height = maxSize; 
-      width = maxSize * ratio; 
+    if (ratio >= 1) {
+      width = maxSize;
+      height = maxSize / ratio;
+    } else {
+      height = maxSize;
+      width = maxSize * ratio;
     }
   }
 
   // ダブルクリック編集
   const handleDblClick = () => {
     if (data.locked) return;
-    if (data.type === 'text') {
-      const text = prompt("テキストを編集:", data.text);
-      if (text !== null) onChange({ ...data, text });
-    } else {
-      const label = prompt("ラベルを入力 (空欄で削除):", data.label || "");
-      if (label !== null) onChange({ ...data, label });
+    if (onEdit) {
+      onEdit(data);
     }
   };
 
@@ -229,7 +324,26 @@ const StageElement = React.memo(({ data, isSelected, onSelect, onChange }) => {
       {data.locked && <Lock size={16} className="text-red-500" x={20} y={-20} />}
     </Group>
   );
-}, (prev, next) => JSON.stringify(prev.data) === JSON.stringify(next.data) && prev.isSelected === next.isSelected);
+}, (prev, next) => {
+  // 軽量な浅い比較でメモ化を最適化
+  const p = prev.data;
+  const n = next.data;
+  return (
+    p.id === n.id &&
+    p.x === n.x &&
+    p.y === n.y &&
+    p.rotation === n.rotation &&
+    p.scaleX === n.scaleX &&
+    p.scaleY === n.scaleY &&
+    p.opacity === n.opacity &&
+    p.locked === n.locked &&
+    p.label === n.label &&
+    p.text === n.text &&
+    p.src === n.src &&
+    p.color === n.color &&
+    prev.isSelected === next.isSelected
+  );
+});
 
 /**
  * ============================================================================
@@ -263,23 +377,37 @@ export default function App() {
   const [showCounter, setShowCounter] = useState(false);
   const [showPresetMenu, setShowPresetMenu] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(false);
-  
-  const [projectsList, setProjectsList] = useState([]);
+  const [editModal, setEditModal] = useState(null);
 
-  // アセットデータ
-  const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(), []);
-  
+  const [projectsList, setProjectsList] = useState([]);
+  const [svgManifest, setSvgManifest] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // アセットデータ（manifest読込後に構築）
+  const { structure: assets, flatList: allAssets } = useMemo(() => parseSvgStructure(svgManifest), [svgManifest]);
+
   const stageRef = useRef(null);
   const transformerRef = useRef(null);
 
-  // --- 履歴管理システム ---
+  // SVG manifest読込
+  useEffect(() => {
+    fetch(`${SVG_BASE}/manifest.json`)
+      .then(r => r.json())
+      .then(data => setSvgManifest(data))
+      .catch(err => console.error('Failed to load SVG manifest:', err));
+  }, []);
+
+  // --- 履歴管理システム（軽量化） ---
   const pushHistory = useCallback((newEls) => {
-    const newHist = history.slice(0, historyIndex + 1);
-    newHist.push(JSON.parse(JSON.stringify(newEls)));
-    if (newHist.length > 50) newHist.shift(); // 履歴制限
-    setHistory(newHist);
-    setHistoryIndex(newHist.length - 1);
-  }, [history, historyIndex]);
+    setHistory(prev => {
+      const newHist = prev.slice(Math.max(0, prev.length - 30), historyIndex + 1);
+      // 構造化クローン（JSON.parse/stringifyより高速）
+      newHist.push(structuredClone ? structuredClone(newEls) : JSON.parse(JSON.stringify(newEls)));
+      if (newHist.length > 30) newHist.shift(); // 履歴上限30
+      return newHist;
+    });
+    setHistoryIndex(prev => Math.min(prev + 1, 29));
+  }, [historyIndex]);
 
   const undo = () => {
     if (historyIndex > 0) {
@@ -433,6 +561,67 @@ export default function App() {
       add('Bass', cx + 450, cy, -20, chairSrc, 'Bass');
       add('Gt', cx - 350, cy + 50, 20, chairSrc, 'Gt');
     }
+    else if (type === 'chamber') {
+      // --- 室内楽アンサンブル (木管五重奏) ---
+      const positions = [
+        {label: 'Fl', x: cx - 200, y: cy - 100},
+        {label: 'Ob', x: cx - 100, y: cy - 120},
+        {label: 'Cl', x: cx, y: cy - 100},
+        {label: 'Hr', x: cx + 100, y: cy - 80},
+        {label: 'Fg', x: cx + 200, y: cy - 100}
+      ];
+      positions.forEach(p => {
+        add(p.label, p.x, p.y, 0, chairSrc, p.label);
+        if(standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+      });
+    }
+    else if (type === 'choir') {
+      // --- 合唱 (4部混声、ひな壇形式) ---
+      const rows = [
+        {parts: ['S','S','S','S','S','S'], y: cy - 150, label: 'Soprano'},
+        {parts: ['A','A','A','A','A','A'], y: cy - 100, label: 'Alto'},
+        {parts: ['T','T','T','T','T','T'], y: cy - 50, label: 'Tenor'},
+        {parts: ['B','B','B','B','B','B'], y: cy, label: 'Bass'}
+      ];
+      rows.forEach((row, rowIdx) => {
+        const startX = cx - ((row.parts.length - 1) * 40);
+        row.parts.forEach((part, i) => {
+          add(part, startX + i * 80, row.y, 0, chairSrc, `${row.label} ${i+1}`);
+        });
+      });
+      // 指揮者
+      add('Cond', cx, cy + 80, 0, null, 'Conductor');
+      // ピアノ伴奏
+      if(pianoSrc) add('Pf', cx - 400, cy - 50, -10, pianoSrc, 'Piano');
+    }
+    else if (type === 'jazz') {
+      // --- ジャズコンボ (5人編成) ---
+      const positions = [
+        {label: 'Trp', x: cx - 200, y: cy - 80},
+        {label: 'Sax', x: cx - 80, y: cy - 100},
+        {label: 'Pf', x: cx + 150, y: cy - 120, src: pianoSrc},
+        {label: 'Bass', x: cx + 300, y: cy - 50, src: bassSrc},
+        {label: 'Dr', x: cx - 300, y: cy + 50}
+      ];
+      positions.forEach(p => {
+        add(p.label, p.x, p.y, 0, p.src || chairSrc, p.label);
+        if(!p.src && standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+      });
+    }
+    else if (type === 'brass') {
+      // --- 金管五重奏 ---
+      const positions = [
+        {label: 'Trp 1', x: cx - 150, y: cy - 100},
+        {label: 'Trp 2', x: cx - 50, y: cy - 120},
+        {label: 'Hr', x: cx + 50, y: cy - 100},
+        {label: 'Trb', x: cx + 150, y: cy - 80},
+        {label: 'Tuba', x: cx + 250, y: cy - 60}
+      ];
+      positions.forEach(p => {
+        add(p.label, p.x, p.y, 0, chairSrc, p.label);
+        if(standSrc) add('譜面台', p.x, p.y + 40, 0, standSrc);
+      });
+    }
 
     const updatedElements = [...elements, ...newEls];
     setElements(updatedElements);
@@ -451,6 +640,27 @@ export default function App() {
     setElements(prev => prev.map(el => el.id === newAttr.id ? newAttr : el));
   };
 
+  // --- 要素編集ハンドラー (EditModal使用) ---
+  const handleEdit = (element) => {
+    if (element.type === 'text') {
+      setEditModal({
+        title: 'テキスト編集',
+        value: element.text || '',
+        onSave: (newText) => {
+          updateElement({ ...element, text: newText });
+        }
+      });
+    } else {
+      setEditModal({
+        title: 'ラベル編集',
+        value: element.label || '',
+        onSave: (newLabel) => {
+          updateElement({ ...element, label: newLabel });
+        }
+      });
+    }
+  };
+
   /**
    * ==========================================================================
    * 6. API通信 & 保存・共有処理 (自然な連動)
@@ -461,22 +671,22 @@ export default function App() {
   const saveToServer = async (silent = false) => {
     if (!currentId) return false;
     if (!silent) setIsLoading(true);
-    
+
     try {
-      const data = { 
-        id: currentId, 
-        name: projectName, 
-        elements, 
-        bgImage, 
-        bgOpacity, 
-        timestamp: new Date().toISOString() 
+      const data = {
+        id: currentId,
+        name: projectName,
+        elements,
+        bgImage,
+        bgOpacity,
+        timestamp: new Date().toISOString()
       };
-      
-      const res = await fetch('/api/save', {
+
+      const res = await fetchWithTimeout('/api/save', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(data)
-      });
+      }, 15000); // 15秒タイムアウト
 
       if (res.ok) {
         if (!silent) setMsg({type:'success', text:`保存しました (ID: ${currentId})`});
@@ -490,7 +700,8 @@ export default function App() {
         if (!silent) setMsg({type:'error', text:`保存失敗: ${err.error}`});
       }
     } catch(e) {
-      if (!silent) setMsg({type:'error', text:"通信エラー: サーバーを確認してください"});
+      const errorMsg = e.message === 'Request timeout' ? "通信タイムアウト" : "通信エラー";
+      if (!silent) setMsg({type:'error', text: `${errorMsg}: サーバーを確認してください`});
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -515,11 +726,12 @@ export default function App() {
     if (!targetId) return;
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/load?id=${targetId}`);
+      const res = await fetchWithTimeout(`/api/load?id=${targetId}`, {}, 10000);
       if (res.ok) {
         const data = await res.json();
         setElements(data.elements || []);
         setBgImage(data.bgImage || null);
+        setBgOpacity(data.bgOpacity || 0.4);
         setProjectName(data.name || "無題");
         setCurrentId(targetId);
         setShowLoadModal(false);
@@ -528,7 +740,8 @@ export default function App() {
         setMsg({type:'error', text:"プロジェクトが見つかりません"});
       }
     } catch (e) {
-      setMsg({type:'error', text:"読み込みエラー"});
+      const errorMsg = e.message === 'Request timeout' ? "通信タイムアウト" : "読み込みエラー";
+      setMsg({type:'error', text: errorMsg});
     } finally {
       setIsLoading(false);
     }
@@ -536,17 +749,40 @@ export default function App() {
 
   const fetchProjectList = async () => {
     try {
-      const res = await fetch('/api/list');
-      if (res.ok) setProjectsList(await res.json());
-    } catch (e) {}
+      const res = await fetchWithTimeout('/api/list', {}, 10000);
+      if (res.ok) {
+        const data = await res.json();
+        setProjectsList(Array.isArray(data) ? data : []);
+      } else {
+        console.error('Failed to fetch project list');
+        setProjectsList([]);
+      }
+    } catch (e) {
+      console.error('Project list error:', e);
+      setProjectsList([]);
+    }
   };
 
   // ファイル読込 (画像/PDFの分岐)
   const handleFileImport = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+
+    // ファイルサイズチェック (10MB制限)
+    if (file.size > 10 * 1024 * 1024) {
+      setMsg({type:'error', text:'ファイルサイズが10MBを超えています'});
+      return;
+    }
+
+    // ファイル形式チェック
+    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+      setMsg({type:'error', text:'対応していないファイル形式です (画像またはPDFのみ)'});
+      return;
+    }
+
     setIsLoading(true);
-    
+    setMsg({type:'info', text:'読み込み中...'});
+
     try {
       let dataURL = "";
       if (file.type === 'application/pdf') {
@@ -557,8 +793,11 @@ export default function App() {
       setBgImage(dataURL);
       setMsg({type:'success', text:"下絵を読み込みました"});
     } catch (err) {
-      console.error(err);
-      setMsg({type:'error', text:"ファイルの読み込みに失敗しました"});
+      console.error('File import error:', err);
+      setMsg({
+        type:'error',
+        text: err.message || "ファイルの読み込みに失敗しました"
+      });
     } finally {
       setIsLoading(false);
     }
@@ -753,20 +992,66 @@ export default function App() {
    * 8. UIレンダリング (レスポンシブ対応)
    * ==========================================================================
    */
-  const AssetListContent = () => (
-    <div className="space-y-4 pb-24">
-      {/* ツールボタン */}
-      <div className="grid grid-cols-2 gap-2">
-        <button onClick={()=>{const t=prompt("テキスト:"); if(t) setElements(p=>[...p,{id:uuidv4(),type:'text',text:t,x:A4_WIDTH/2,y:A4_HEIGHT/2}])}} className="py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow hover:bg-indigo-700 transition"><Type size={16}/> 文字</button>
-        <button onClick={()=>setShowPresetMenu(!showPresetMenu)} className="py-3 bg-slate-100 text-slate-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border hover:bg-slate-200 transition"><Music size={16}/> プリセット</button>
-      </div>
+  const AssetListContent = () => {
+    // SVG検索フィルタリング
+    const filteredAssets = searchQuery
+      ? Object.entries(assets).reduce((acc, [folder, items]) => {
+          const filtered = items.filter(item =>
+            item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            folder.toLowerCase().includes(searchQuery.toLowerCase())
+          );
+          if (filtered.length > 0) acc[folder] = filtered;
+          return acc;
+        }, {})
+      : assets;
+
+    return (
+      <div className="space-y-4 pb-24">
+        {/* SVG検索バー */}
+        <div className="relative">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="SVG検索..."
+            className="w-full px-3 py-2 pl-9 border border-slate-300 rounded-lg text-sm focus:border-indigo-500 outline-none"
+          />
+          <Search size={16} className="absolute left-3 top-3 text-slate-400" />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-2.5 p-0.5 hover:bg-slate-100 rounded"
+            >
+              <X size={14} className="text-slate-400" />
+            </button>
+          )}
+        </div>
+
+        {/* ツールボタン */}
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={()=>{const t=prompt("テキスト:"); if(t) setElements(p=>[...p,{id:uuidv4(),type:'text',text:t,x:A4_WIDTH/2,y:A4_HEIGHT/2}])}} className="py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow hover:bg-indigo-700 transition"><Type size={16}/> 文字</button>
+          <button onClick={()=>setShowPresetMenu(!showPresetMenu)} className="py-3 bg-slate-100 text-slate-700 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border hover:bg-slate-200 transition"><Music size={16}/> プリセット</button>
+        </div>
       
       {/* プリセットメニュー */}
       {showPresetMenu && (
-        <div className="bg-slate-50 border rounded-xl p-2 space-y-1 animate-in zoom-in-95">
+        <div className="bg-slate-50 border rounded-xl p-2 space-y-1 animate-in zoom-in-95 max-h-[60vh] overflow-y-auto">
+          <div className="font-bold text-xs text-slate-500 px-2 py-1">弦楽器</div>
           <button onClick={()=>applyPreset('quartet')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎻 弦楽四重奏</button>
+
+          <div className="font-bold text-xs text-slate-500 px-2 py-1 mt-2 border-t pt-2">オーケストラ</div>
           <button onClick={()=>applyPreset('orchestra')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎻 オーケストラ(2管)</button>
+
+          <div className="font-bold text-xs text-slate-500 px-2 py-1 mt-2 border-t pt-2">室内楽</div>
+          <button onClick={()=>applyPreset('chamber')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎺 木管五重奏</button>
+          <button onClick={()=>applyPreset('brass')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎺 金管五重奏</button>
+
+          <div className="font-bold text-xs text-slate-500 px-2 py-1 mt-2 border-t pt-2">ジャズ・ポピュラー</div>
           <button onClick={()=>applyPreset('bigband')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎷 ビッグバンド</button>
+          <button onClick={()=>applyPreset('jazz')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎷 ジャズコンボ</button>
+
+          <div className="font-bold text-xs text-slate-500 px-2 py-1 mt-2 border-t pt-2">声楽</div>
+          <button onClick={()=>applyPreset('choir')} className="w-full text-left p-2 hover:bg-white rounded text-xs font-bold text-indigo-700">🎤 合唱(4部混声)</button>
         </div>
       )}
 
@@ -774,7 +1059,7 @@ export default function App() {
       <button onClick={()=>{setElements(p=>[...p, {id:uuidv4(), type:'shape', shapeType:'rect', x:A4_WIDTH/2, y:A4_HEIGHT/2, color:'#64748b'}])}} className="w-full py-2 bg-slate-100 rounded text-xs font-bold text-slate-600 hover:bg-slate-200 flex justify-center items-center gap-2">⬜ 四角形を追加</button>
 
       {/* アセットリスト (SVG) */}
-      {Object.entries(assets).map(([folder, items]) => (
+      {Object.entries(filteredAssets).map(([folder, items]) => (
         <details key={folder} className="group">
           <summary className="flex items-center justify-between cursor-pointer p-2 hover:bg-slate-50 rounded-lg font-bold text-xs text-slate-500 uppercase select-none transition">
             <span className="flex items-center gap-2"><FolderOpen size={14}/> {folder}</span>
@@ -799,7 +1084,8 @@ export default function App() {
         <input type="file" accept="image/*,application/pdf" className="hidden" onChange={handleFileImport} disabled={isLoading}/>
       </label>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="flex h-screen bg-[#F8FAFC] font-sans text-slate-800 overflow-hidden flex-col md:flex-row">
@@ -821,6 +1107,29 @@ export default function App() {
                <input value={currentId} readOnly className="bg-transparent font-mono font-bold text-slate-800 w-full outline-none truncate" />
              </div>
              <button onClick={handleShare} className="p-2 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 transition active:scale-95" title="保存して共有"><Link size={16}/></button>
+             {/* 背景不透明度スライダー */}
+             {bgImage && (
+               <div className="hidden md:flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-full border border-slate-200">
+                 <Palette size={16} className="text-slate-500"/>
+                 <input
+                   type="range"
+                   min="0"
+                   max="100"
+                   value={bgOpacity * 100}
+                   onChange={e => setBgOpacity(e.target.value / 100)}
+                   className="w-20"
+                   title="背景不透明度"
+                 />
+                 <span className="text-xs font-mono text-slate-600 w-8">{Math.round(bgOpacity * 100)}%</span>
+                 <button
+                   onClick={() => setBgImage(null)}
+                   className="p-1 hover:bg-slate-200 rounded"
+                   title="背景削除"
+                 >
+                   <X size={14}/>
+                 </button>
+               </div>
+             )}
           </div>
           <div className="flex items-center gap-1 md:gap-3 shrink-0">
              {selectedIds.length > 0 && (
@@ -871,10 +1180,9 @@ export default function App() {
                  <Rect x={0} y={0} width={A4_WIDTH} height={A4_HEIGHT} fill="white" listening={false} shadowColor="black" shadowBlur={20} shadowOpacity={0.1}/>
                  {bgImage && <BackgroundLayer src={bgImage} opacity={bgOpacity}/>}
                  {/* グリッド */}
-                 {[...Array(24)].map((_, i) => <Line key={'v'+i} points={[i*50,0,i*50,A4_HEIGHT]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
-                 {[...Array(17)].map((_, i) => <Line key={'h'+i} points={[0,i*50,A4_WIDTH,i*50]} stroke="#f1f5f9" strokeWidth={1} listening={false}/>)}
+                 <GridLayer />
                  {/* アイテム */}
-                 {elements.map((el) => <StageElement key={el.id} data={el} isSelected={selectedIds.includes(el.id)} onSelect={()=>handleSelect(el.id)} onChange={updateElement} />)}
+                 {elements.map((el) => <StageElement key={el.id} data={el} isSelected={selectedIds.includes(el.id)} onSelect={()=>handleSelect(el.id)} onChange={updateElement} onEdit={handleEdit} />)}
                  {/* 範囲選択ボックス */}
                  {selectionBox && <Rect x={Math.min(selectionBox.x1, selectionBox.x2)} y={Math.min(selectionBox.y1, selectionBox.y2)} width={Math.abs(selectionBox.x2-selectionBox.x1)} height={Math.abs(selectionBox.y2-selectionBox.y1)} fill="rgba(79, 70, 229, 0.1)" stroke="#4f46e5" listening={false}/>}
                  <Transformer ref={transformerRef} boundBoxFunc={(old, newBox) => newBox.width < 5 ? old : newBox} />
@@ -939,6 +1247,27 @@ export default function App() {
              <div className="flex gap-2">
                <input id="manualId" placeholder="IDを入力" className="flex-1 border p-2 rounded-lg text-sm"/><button onClick={()=>loadFromServer(document.getElementById('manualId').value)} className="bg-slate-800 text-white px-4 rounded-lg text-sm font-bold">読込</button>
              </div>
+          </div>
+        </div>
+      )}
+
+      {/* 編集モーダル */}
+      {editModal && (
+        <EditModal
+          show={true}
+          title={editModal.title}
+          value={editModal.value}
+          onSave={editModal.onSave}
+          onClose={() => setEditModal(null)}
+        />
+      )}
+
+      {/* グローバルローディングUI */}
+      {isLoading && (
+        <div className="fixed inset-0 z-[100] bg-black/30 backdrop-blur-sm flex items-center justify-center">
+          <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col items-center gap-4">
+            <RefreshCw className="animate-spin text-indigo-600" size={48}/>
+            <p className="font-bold text-lg text-slate-800">処理中...</p>
           </div>
         </div>
       )}
