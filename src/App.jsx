@@ -443,17 +443,18 @@ export default function App() {
     if (!silent) setBusy(true);
     try {
       const data = { id: pid, name: pname, elements: els, bgImage: bg, bgOpacity: bgOp, bgColor, timestamp: new Date().toISOString(), settings: { showLabelBg, snap } };
-      let ok = false;
-      // クラウド保存を試行、失敗時はローカルのみ
-      ok = await saveToCloud(data);
-      saveLocal(data); // ローカルにも常に保存
-      if (ok) { setDirty(false); setCloudAvailable(true); history.replaceState({}, '', `?id=${pid}`); if (!silent) notify('☁️ クラウドに保存しました'); }
-      else {
-        setDirty(false); history.replaceState({}, '', `?id=${pid}`);
-        if (!silent) notify('💾 ローカルに保存しました');
+      // GitHubリポジトリに保存（メイン）
+      const ok = await saveToCloud(data);
+      saveLocal(data); // ローカルにもキャッシュとして保存
+      if (ok) {
+        setDirty(false); setCloudAvailable(true);
+        history.replaceState({}, '', `?id=${pid}`);
+        if (!silent) notify('保存しました');
+      } else {
+        if (!silent) notify('GitHub保存に失敗しました。サーバー設定を確認してください。', 'err');
       }
-      return true;
-    } catch { if (!silent) notify('保存失敗', 'err'); return false; }
+      return ok;
+    } catch { if (!silent) notify('保存エラー', 'err'); return false; }
     finally { if (!silent) setBusy(false); }
   }, [pid, pname, els, bg, bgOp, bgColor, showLabelBg, snap, notify]);
 
@@ -957,11 +958,11 @@ export default function App() {
 
             {/* クラウドプロジェクト */}
             <div className="load-section">
-              <h4>☁️ クラウド保存</h4>
+              <h4>📦 GitHubリポジトリ</h4>
               {cloudLoading ? (
                 <div className="load-empty"><div className="spinner" style={{width:20,height:20,borderWidth:2,margin:'0 auto 6px'}}/>読み込み中…</div>
               ) : cloudAvailable === false ? (
-                <div className="load-empty">クラウドに接続できません<br/><small style={{fontSize:9,color:'var(--txt3)'}}>サーバー設定を確認してください</small></div>
+                <div className="load-empty">GitHubに接続できません<br/><small style={{fontSize:9,color:'var(--txt3)'}}>サーバー設定を確認してください</small></div>
               ) : cloudProjects.length > 0 ? (
                 <div className="load-list">
                   {cloudProjects.map(p => (
@@ -984,7 +985,7 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div className="load-empty">クラウドにプロジェクトなし</div>
+                <div className="load-empty">GitHubにプロジェクトなし</div>
               )}
             </div>
 
@@ -1059,7 +1060,7 @@ export default function App() {
               </section>
               <section><h4>🎻 プリセット</h4><p>「配置」から楽器配置を自動生成。椅子と譜面台がおわん型に配置されます。</p></section>
               <section><h4>🖼️ 下絵</h4><p>ホール平面図をPDF/画像で読込可。透明度はスライダーで調整。</p></section>
-              <section><h4>💾 保存・共有</h4><p>保存するとIDが発行されます。共有ボタンでリンクをコピー。3分ごと自動保存。プロジェクト名の横の<b>●</b>が緑=保存済み、黄=未保存を示します。</p></section>
+              <section><h4>💾 保存・共有</h4><p>保存ボタンでGitHubリポジトリに保存されます。共有ボタンでURLをコピーすれば、誰でもプロジェクトを閲覧できます。3分ごと自動保存。プロジェクト名の横の<b>●</b>が緑=保存済み、黄=未保存。</p></section>
               <section><h4>📤 出力</h4><ul><li><b>PowerPoint:</b> 編集可能な形式</li><li><b>PDF:</b> 印刷用高品質</li><li><b>JPEG:</b> 画像保存</li><li><b>Excel:</b> 備品集計リスト</li></ul></section>
             </div>
             <button className="modal-ok" onClick={() => setPanel(null)}>閉じる</button>
@@ -1074,15 +1075,15 @@ export default function App() {
             <h3>⚙️ 設定</h3>
             <div className="help">
               <section>
-                <h4>📦 クラウド連携</h4>
-                <div className={`gh-status-box ${cloudAvailable ? 'gh-enabled' : cloudAvailable === false ? 'gh-disabled' : 'gh-disabled'}`}>
-                  <p className="gh-status-icon">{cloudAvailable ? '✅' : cloudAvailable === false ? '⚠️' : '❓'}</p>
+                <h4>📦 GitHub保存</h4>
+                <div className={`gh-status-box ${cloudAvailable ? 'gh-enabled' : 'gh-disabled'}`}>
+                  <p className="gh-status-icon">{cloudAvailable ? '✅' : '⚠️'}</p>
                   <div>
-                    <p className="gh-status-title">{cloudAvailable ? 'クラウド保存 有効' : cloudAvailable === false ? 'クラウド未接続' : '未確認'}</p>
-                    <p className="gh-status-detail">{cloudAvailable ? '保存時にGitHubリポジトリへ自動保存されます' : <small>サーバー側でGitHub環境変数を設定してください</small>}</p>
+                    <p className="gh-status-title">{cloudAvailable ? 'GitHub保存 接続中' : 'GitHub未接続'}</p>
+                    <p className="gh-status-detail">{cloudAvailable ? 'プロジェクトはGitHubリポジトリに保存され、誰でもURLで閲覧できます' : <small>サーバー環境変数(GH_TOKEN, GH_OWNER, GH_REPO)を確認してください</small>}</p>
                   </div>
                 </div>
-                <button className="modal-cancel" style={{marginTop:8}} onClick={async () => { await refreshCloudProjects(); notify(cloudAvailable ? 'クラウド接続OK' : '接続失敗', cloudAvailable ? 'ok' : 'err'); }}>接続テスト</button>
+                <button className="modal-cancel" style={{marginTop:8}} onClick={async () => { await refreshCloudProjects(); notify(cloudAvailable ? 'GitHub接続OK' : '接続失敗', cloudAvailable ? 'ok' : 'err'); }}>接続テスト</button>
               </section>
               <section>
                 <h4>🎨 表示設定</h4>
@@ -1097,7 +1098,7 @@ export default function App() {
                   <p><b>名前</b><span>{pname}</span></p>
                   <p><b>ID</b><code onClick={copyId} title="クリックでコピー">{pid}</code></p>
                   <p><b>アイテム数</b><span>{els.length}</span></p>
-                  <p><b>保存先</b><span>{cloudAvailable ? 'クラウド + ローカル' : 'ローカルストレージ'}</span></p>
+                  <p><b>保存先</b><span>{cloudAvailable ? 'GitHubリポジトリ' : '未接続'}</span></p>
                 </div>
               </section>
             </div>

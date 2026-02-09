@@ -56,10 +56,10 @@ export async function onRequestPost(context) {
     });
 
     if (res.ok) {
-      return new Response(JSON.stringify({ success: true, id }), { headers: cors });
+      return new Response(JSON.stringify({ ok: true, id }), { headers: cors });
     } else {
       const err = await res.text();
-      return new Response(JSON.stringify({ success: false, error: err }), { status: 500, headers: cors });
+      return new Response(JSON.stringify({ ok: false, error: err }), { status: 500, headers: cors });
     }
   } catch (error) {
     return new Response(JSON.stringify({ error: error.message }), { status: 500, headers: cors });

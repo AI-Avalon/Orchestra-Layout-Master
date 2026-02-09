@@ -9,9 +9,9 @@
   --surface3: #eef0f4;
   --border: #e2e5ea;
   --border2: #cdd1d8;
-  --txt: #1a1d23;
-  --txt2: #4a5068;
-  --txt3: #8b91a3;
+  --txt: #111318;
+  --txt2: #3d4358;
+  --txt3: #6b7189;
   --accent: #5b5fc7;
   --accent-h: #4a4eb8;
   --accent-l: #ecedf9;
@@ -96,7 +96,7 @@ button { font-family: var(--font); }
 .hbtn {
   display: flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; border-radius: var(--r-sm); border: none;
-  background: none; color: var(--txt3); cursor: pointer;
+  background: none; color: var(--txt2); cursor: pointer;
   transition: all .15s var(--ease); flex-shrink: 0;
   position: relative;
 }
@@ -183,10 +183,10 @@ button { font-family: var(--font); }
 .folder-hd {
   display: flex; align-items: center; gap: 5px; padding: 8px 10px; width: 100%;
   border: none; background: none; cursor: pointer; font-size: 12px; font-weight: 600;
-  color: var(--txt2); text-align: left; transition: background .1s;
+  color: var(--txt); text-align: left; transition: background .1s;
 }
 .folder-hd:hover { background: var(--surface2); }
-.folder-hd small { margin-left: auto; color: var(--txt3); font-size: 10px; font-weight: 500; }
+.folder-hd small { margin-left: auto; color: var(--txt2); font-size: 10px; font-weight: 500; }
 
 .folder-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px 8px 6px; }
 .folder-grid.m { grid-template-columns: repeat(4, 1fr); }
@@ -200,7 +200,7 @@ button { font-family: var(--font); }
 .svg-btn:active { transform: scale(.9); }
 .svg-btn img { width: 100%; height: 28px; object-fit: contain; pointer-events: none; }
 .svg-btn span {
-  font-size: 7px; color: var(--txt3); margin-top: 1px;
+  font-size: 7px; color: var(--txt2); margin-top: 1px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; text-align: center;
 }
 
@@ -208,7 +208,7 @@ button { font-family: var(--font); }
   display: flex; align-items: center; justify-content: center; gap: 6px;
   margin: 6px 8px 8px; padding: 10px; border: 1.5px dashed var(--border2);
   border-radius: var(--r); font-size: 11px; font-weight: 600;
-  color: var(--txt2); cursor: pointer; transition: all .15s var(--ease);
+  color: var(--txt); cursor: pointer; transition: all .15s var(--ease);
 }
 .sb-import:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-l); }
 
@@ -221,7 +221,7 @@ button { font-family: var(--font); }
 .rsb button {
   display: flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; border-radius: var(--r-sm); border: none;
-  background: none; color: var(--txt3); cursor: pointer; transition: all .15s var(--ease);
+  background: none; color: var(--txt2); cursor: pointer; transition: all .15s var(--ease);
   position: relative;
 }
 .rsb button:hover { background: var(--surface2); color: var(--txt); }
@@ -263,7 +263,7 @@ button { font-family: var(--font); }
   display: flex; align-items: center; gap: 6px;
   background: rgba(255,255,255,.94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   padding: 5px 10px; border-radius: 10px; box-shadow: var(--sh);
-  border: 1px solid var(--border); font-size: 11px; font-weight: 600; color: var(--txt2);
+  border: 1px solid var(--border); font-size: 11px; font-weight: 600; color: var(--txt);
 }
 .bg-ctrl input[type="range"] { width: 80px; accent-color: var(--accent); cursor: pointer; height: 3px; }
 .bg-ctrl input[type="color"] {
@@ -288,7 +288,7 @@ button { font-family: var(--font); }
 .sel-bar .sel-btn {
   display: flex; align-items: center; justify-content: center;
   min-width: 34px; height: 34px; border-radius: 7px; border: none;
-  background: none; color: var(--txt2); cursor: pointer;
+  background: none; color: var(--txt); cursor: pointer;
   transition: all .12s var(--ease); flex-shrink: 0;
 }
 .sel-bar .sel-btn:hover { background: var(--surface2); color: var(--txt); }
@@ -314,7 +314,7 @@ button { font-family: var(--font); }
 
 .stat-seg {
   display: flex; align-items: center; gap: 4px; padding: 0 10px;
-  height: 100%; color: var(--txt2); cursor: pointer; border: none; background: none;
+  height: 100%; color: var(--txt); cursor: pointer; border: none; background: none;
   transition: all .12s var(--ease); white-space: nowrap; font-weight: 600; font-size: inherit;
   font-family: var(--font);
   border-right: 1px solid var(--border);
@@ -330,7 +330,7 @@ button { font-family: var(--font); }
   display: flex; align-items: center; gap: 5px; padding: 0 10px;
   height: 100%; cursor: pointer; border: none; background: none;
   transition: all .12s var(--ease); white-space: nowrap;
-  font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--txt3);
+  font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--txt2);
   letter-spacing: .2px; border-right: 1px solid var(--border);
   max-width: 160px; overflow: hidden;
 }
@@ -362,7 +362,7 @@ button { font-family: var(--font); }
   display: flex; justify-content: space-between; align-items: center;
   padding: 4px 0; font-size: 11px; border-bottom: 1px solid var(--surface2);
 }
-.counter-r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; color: var(--txt2); }
+.counter-r span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; color: var(--txt); }
 .counter-r b {
   color: var(--accent); background: var(--accent-l); padding: 2px 8px; border-radius: 8px;
   font-size: 10px; font-weight: 700; min-width: 20px; text-align: center;
@@ -396,7 +396,7 @@ button { font-family: var(--font); }
 @media (min-width:768px) { .mnav { display: none; } }
 .mnav button {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2px; border: none; background: none; color: var(--txt3); cursor: pointer;
+  gap: 2px; border: none; background: none; color: var(--txt2); cursor: pointer;
   font-size: 9px; font-weight: 600; transition: color .12s;
   touch-action: manipulation; user-select: none; position: relative;
 }
@@ -539,7 +539,7 @@ button { font-family: var(--font); }
 /* ─── 読込モーダル ─── */
 .load-section { margin-bottom: 16px; }
 .load-section h4 {
-  font-size: 11px; font-weight: 700; color: var(--txt3); text-transform: uppercase;
+  font-size: 12px; font-weight: 700; color: var(--txt); text-transform: uppercase;
   letter-spacing: .6px; margin-bottom: 8px;
 }
 .load-list { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow-y: auto; }
@@ -556,7 +556,7 @@ button { font-family: var(--font); }
   display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 15px;
 }
 .load-item-info { flex: 1; min-width: 0; }
-.load-item-name { font-size: 12px; font-weight: 700; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.load-item-name { font-size: 13px; font-weight: 700; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .load-item-meta { font-size: 10px; color: var(--txt3); display: flex; gap: 6px; margin-top: 1px; }
 .load-item-meta span { white-space: nowrap; }
 .load-item-count {
@@ -646,7 +646,7 @@ button { font-family: var(--font); }
   box-shadow: var(--sh-float); animation: fadeSlideDown .25s var(--ease-bounce);
   max-width: calc(100vw - 32px);
 }
-.toast.ok { background: var(--txt); }
+.toast.ok { background: #1a7a56; }
 .toast.err { background: var(--danger); }
 .toast button { background: none; border: none; color: rgba(255,255,255,.4); cursor: pointer; font-size: 14px; margin-left: 4px; transition: color .12s; }
 .toast button:hover { color: #fff; }
