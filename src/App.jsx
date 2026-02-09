@@ -72,10 +72,11 @@ const GridLayer = React.memo(() => {
   return img ? <KonvaImage image={img} listening={false} /> : null;
 });
 
-const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true, lockAspect = true }) => {
+const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true, lockAspect = true, onGroupDrag }) => {
   const [img] = useImage(d.type === 'image' ? d.src : null);
   const ref = useRef();
   const labelRef = useRef();
+  const dragStartPos = useRef(null);
 
   let w = 50, h = 50;
   if (d.type === 'image' && img) {
@@ -102,8 +103,25 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true, lo
     <Group id={d.id} x={d.x} y={d.y} rotation={d.rotation || 0} scaleX={d.scaleX || 1} scaleY={d.scaleY || 1} opacity={d.opacity ?? 1} ref={ref} draggable={!d.locked}
       onClick={e => { e.cancelBubble = true; onSel(e); }} onTap={e => { e.cancelBubble = true; onSel(e); }}
       onDblClick={() => !d.locked && onEdit?.(d)} onDblTap={() => !d.locked && onEdit?.(d)}
-      onDragStart={e => { e.cancelBubble = true; }}
-      onDragEnd={e => { e.cancelBubble = true; onChange({ ...d, x: e.target.x(), y: e.target.y() }); }}
+      onDragStart={e => {
+        e.cancelBubble = true;
+        if (sel && onGroupDrag) {
+          dragStartPos.current = { x: e.target.x(), y: e.target.y() };
+        }
+      }}
+      onDragMove={e => {
+        if (sel && onGroupDrag && dragStartPos.current) {
+          const dx = e.target.x() - dragStartPos.current.x;
+          const dy = e.target.y() - dragStartPos.current.y;
+          onGroupDrag(dx, dy);
+          dragStartPos.current = { x: e.target.x(), y: e.target.y() };
+        }
+      }}
+      onDragEnd={e => {
+        e.cancelBubble = true;
+        onChange({ ...d, x: e.target.x(), y: e.target.y() });
+        dragStartPos.current = null;
+      }}
       onTransformEnd={() => { const n = ref.current; onChange({ ...d, x: n.x(), y: n.y(), rotation: n.rotation(), scaleX: n.scaleX(), scaleY: n.scaleY() }); }}>
       {d.type === 'image' ? (<>
         {img ? <KonvaImage image={img} width={w} height={h} offsetX={w / 2} offsetY={h / 2} /> : <Rect width={40} height={40} fill="#f1f5f9" stroke="#94a3b8" offsetX={20} offsetY={20} cornerRadius={4} />}
@@ -167,10 +185,11 @@ export default function App() {
   const [lockAspect, setLockAspect] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
 
-  // GitHub設定
-  const [ghToken, setGhToken] = useState(() => localStorage.getItem('olm-gh-token') || '');
-  const [ghOwner, setGhOwner] = useState(() => localStorage.getItem('olm-gh-owner') || '');
-  const [ghRepo, setGhRepo] = useState(() => localStorage.getItem('olm-gh-repo') || '');
+  // GitHub設定（環境変数から自動取得 - Cloudflare Pagesのシークレットで設定）
+  const ghToken = import.meta.env.VITE_GITHUB_TOKEN || '';
+  const ghOwner = import.meta.env.VITE_GITHUB_OWNER || '';
+  const ghRepo = import.meta.env.VITE_GITHUB_REPO || '';
+  const ghEnabled = !!(ghToken && ghOwner && ghRepo);
 
   const [panel, setPanel] = useState(null);
   const [editMod, setEditMod] = useState(null);
@@ -374,6 +393,16 @@ export default function App() {
   const del = () => { if (!selIds.length) return; const u = els.filter(e => !selIds.includes(e.id)); setEls(u); setSelIds([]); pushH(u); };
   const rot = (deg) => { const u = els.map(e => selIds.includes(e.id) ? { ...e, rotation: (e.rotation || 0) + deg } : e); setEls(u); pushH(u); };
 
+  // グループドラッグ（選択中の全アイテムを一緒に移動）
+  const handleGroupDrag = useCallback((dx, dy) => {
+    setEls(p => p.map(e => {
+      if (selIds.includes(e.id)) {
+        return { ...e, x: e.x + dx, y: e.y + dy };
+      }
+      return e;
+    }));
+  }, [selIds]);
+
   const align = (t) => {
     if (selIds.length < 2) return;
     const tg = els.filter(e => selIds.includes(e.id));
@@ -408,13 +437,6 @@ export default function App() {
     pushH(u);
     setSelIds(n.map(e => e.id));
     notify(`${n.length}個のアイテムを複製しました`);
-  };
-
-  // GitHub設定を保存
-  const saveGhConfig = (token, owner, repo) => {
-    if (token) localStorage.setItem('olm-gh-token', token);
-    if (owner) localStorage.setItem('olm-gh-owner', owner);
-    if (repo) localStorage.setItem('olm-gh-repo', repo);
   };
 
   // GitHub APIを使用してプロジェクトを保存
@@ -534,7 +556,7 @@ export default function App() {
 
       // GitHub設定がある場合はGitHubに保存
       let success = false;
-      if (ghToken && ghOwner && ghRepo) {
+      if (ghEnabled) {
         success = await saveToGitHub(projectData, silent);
         // GitHubに保存成功した場合もlocalStorageにバックアップ
         if (success) {
@@ -611,10 +633,10 @@ export default function App() {
     try {
       // GitHub設定がある場合はGitHubから読み込みを試みる
       let d = null;
-      if (ghToken && ghOwner && ghRepo) {
+      if (ghEnabled) {
         d = await loadFromGitHub(id);
         if (d) {
-          notify('GitHubからプロジェクトを読み込みました');
+          notify('プロジェクトを読み込みました');
         }
       }
 
@@ -622,7 +644,7 @@ export default function App() {
       if (!d) {
         d = loadFromLocalStorage(id);
         if (d) {
-          notify('ローカルからプロジェクトを読み込みました');
+          notify('プロジェクトを読み込みました');
         }
       }
 
@@ -662,9 +684,13 @@ export default function App() {
     const ok = await save(true);
     if (ok) {
       const shareUrl = `${location.origin}${location.pathname}?id=${pid}`;
-      const shareText = ghToken && ghOwner && ghRepo
-        ? `共有リンク（GitHub保存済み）をコピーしました\n受信者もGitHub設定が必要です`
-        : `共有リンク（ローカル保存）をコピーしました\n※このリンクは同じブラウザでのみ有効です`;
+      let shareText;
+
+      if (ghEnabled) {
+        shareText = '共有リンクをコピーしました！\n誰でもこのURLでプロジェクトを開けます';
+      } else {
+        shareText = '共有リンクをコピーしました\n※ローカル保存のため、このブラウザでのみ有効です';
+      }
 
       try {
         await navigator.clipboard.writeText(shareUrl);
@@ -1089,7 +1115,7 @@ export default function App() {
                 <Rect x={0} y={0} width={A4_W} height={A4_H} fill={bgColor} listening={false} />
                 {bg && <BgLayer src={bg} opacity={bgOp} />}
                 <GridLayer />
-                {els.map(el => <El key={el.id} d={el} sel={selIds.includes(el.id)} onSel={() => setSelIds(p => p.includes(el.id) ? p : [el.id])} onChange={upd} onEdit={handleEdit} showLabelBg={showLabelBg} lockAspect={lockAspect} />)}
+                {els.map(el => <El key={el.id} d={el} sel={selIds.includes(el.id)} onSel={() => setSelIds(p => p.includes(el.id) ? p : [el.id])} onChange={upd} onEdit={handleEdit} showLabelBg={showLabelBg} lockAspect={lockAspect} onGroupDrag={selIds.length > 1 ? handleGroupDrag : null} />)}
                 {selBox && <Rect x={Math.min(selBox.x1, selBox.x2)} y={Math.min(selBox.y1, selBox.y2)} width={Math.abs(selBox.x2 - selBox.x1)} height={Math.abs(selBox.y2 - selBox.y1)} fill="rgba(99,102,241,.08)" stroke="#6366f1" strokeWidth={1} dash={[4, 4]} listening={false} />}
                 <Transformer ref={trRef} boundBoxFunc={(o, n) => n.width < 5 ? o : n} />
               </Layer>
@@ -1330,10 +1356,11 @@ export default function App() {
                 <ul>
                   <li><b>アイテム追加:</b> 左サイドバー（PC）またはボトムナビの「追加」から楽器・椅子・譜面台などを選択</li>
                   <li><b>移動:</b> アイテムをドラッグ＆ドロップ（モバイルは選択後、方向パッド使用）</li>
+                  <li><b>グループ移動:</b> 複数選択後、どれか1つをドラッグすると全て一緒に移動できます</li>
                   <li><b>回転・拡大:</b> アイテム選択後、四隅のハンドルをドラッグ</li>
                   <li><b>ラベル編集:</b> アイテムをダブルクリック/ダブルタップ</li>
                   <li><b>削除:</b> アイテム選択後、Deleteキーまたは削除ボタン</li>
-                  <li><b>複数選択:</b> キャンバス上でドラッグして範囲選択、またはCtrl+Aで全選択</li>
+                  <li><b>範囲選択:</b> 背景をドラッグして複数選択、またはCtrl+Aで全選択</li>
                 </ul>
               </section>
               <section>
@@ -1372,6 +1399,8 @@ export default function App() {
                 <h4>💾 保存と共有</h4>
                 <p>
                   「保存」ボタンでプロジェクトを保存すると、IDが発行されます。<br/>
+                  GitHub連携が有効な場合、プロジェクトはGitHubリポジトリに自動保存され、<br/>
+                  誰でも共有リンクから開くことができます。<br/>
                   「共有」ボタンでリンクをコピーし、他の人と共有できます。<br/>
                   <b>※3分ごとに自動保存されます</b>
                 </p>
@@ -1414,56 +1443,30 @@ export default function App() {
             <h3>⚙️ 設定</h3>
             <div className="help">
               <section>
-                <h4>📦 GitHub連携設定</h4>
-                <p className="modal-desc">
-                  GitHub Personal Access Tokenを設定すると、プロジェクトをGitHubリポジトリに保存できます。<br/>
-                  <small>※TOKENは「repo」スコープが必要です。<a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">こちらで作成</a></small>
-                </p>
-                <div className="settings-form">
-                  <label>
-                    <span>GitHub Personal Access Token:</span>
-                    <input
-                      type="password"
-                      value={ghToken}
-                      onChange={e => setGhToken(e.target.value)}
-                      placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
-                      className="modal-input"
-                    />
-                  </label>
-                  <label>
-                    <span>リポジトリオーナー (ユーザー名 or 組織名):</span>
-                    <input
-                      type="text"
-                      value={ghOwner}
-                      onChange={e => setGhOwner(e.target.value)}
-                      placeholder="username"
-                      className="modal-input"
-                    />
-                  </label>
-                  <label>
-                    <span>リポジトリ名:</span>
-                    <input
-                      type="text"
-                      value={ghRepo}
-                      onChange={e => setGhRepo(e.target.value)}
-                      placeholder="orchestra-layouts"
-                      className="modal-input"
-                    />
-                  </label>
-                  <button
-                    className="modal-ok"
-                    onClick={() => {
-                      saveGhConfig(ghToken, ghOwner, ghRepo);
-                      notify('GitHub設定を保存しました');
-                      setPanel(null);
-                    }}
-                  >
-                    設定を保存
-                  </button>
-                  {ghToken && ghOwner && ghRepo && (
-                    <p className="modal-success">✅ GitHub連携が有効です</p>
-                  )}
-                </div>
+                <h4>📦 GitHub連携ステータス</h4>
+                {ghEnabled ? (
+                  <div className="gh-status-box gh-enabled">
+                    <p className="gh-status-icon">✅</p>
+                    <div>
+                      <p className="gh-status-title">GitHub連携が有効です</p>
+                      <p className="gh-status-detail">
+                        リポジトリ: <code>{ghOwner}/{ghRepo}</code><br/>
+                        プロジェクトは自動的にGitHubに保存されます
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="gh-status-box gh-disabled">
+                    <p className="gh-status-icon">⚠️</p>
+                    <div>
+                      <p className="gh-status-title">GitHub連携は無効です</p>
+                      <p className="gh-status-detail">
+                        ローカルストレージのみで動作します<br/>
+                        <small>※GitHub連携を有効にするには、環境変数を設定してください</small>
+                      </p>
+                    </div>
+                  </div>
+                )}
               </section>
               <section>
                 <h4>🎨 表示設定</h4>
@@ -1497,9 +1500,10 @@ export default function App() {
               <section>
                 <h4>📋 プロジェクト情報</h4>
                 <div className="project-info">
+                  <p><b>プロジェクト名:</b> {pname}</p>
                   <p><b>プロジェクトID:</b> <code>{pid}</code></p>
                   <p><b>アイテム数:</b> {els.length}</p>
-                  <p><b>保存先:</b> {ghToken && ghOwner && ghRepo ? `GitHub (${ghOwner}/${ghRepo})` : 'ローカルストレージのみ'}</p>
+                  <p><b>保存先:</b> {ghEnabled ? `GitHub (${ghOwner}/${ghRepo})` : 'ローカルストレージのみ'}</p>
                 </div>
               </section>
             </div>
