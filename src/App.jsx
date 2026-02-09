@@ -91,7 +91,7 @@ const GridLayer = React.memo(() => {
   return img ? <KonvaImage image={img} listening={false} /> : null;
 });
 
-const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true }) => {
+const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true, onGroupDrag }) => {
   const [img] = useImage(d.type === 'image' ? d.src : null);
   const ref = useRef();
   let w = 50, h = 50;
@@ -115,7 +115,12 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true }) 
       onTap={e => { e.cancelBubble = true; onSel(d.id, false); }}
       onDblClick={() => !d.locked && onEdit?.(d)}
       onDblTap={() => !d.locked && onEdit?.(d)}
-      onDragEnd={e => onChange({ ...d, x: e.target.x(), y: e.target.y() })}
+      onDragEnd={e => {
+        const nx = e.target.x(), ny = e.target.y();
+        const dx = nx - d.x, dy = ny - d.y;
+        if (sel && onGroupDrag) { onGroupDrag(d.id, dx, dy); }
+        else { onChange({ ...d, x: nx, y: ny }); }
+      }}
       onTransformEnd={() => {
         const n = ref.current;
         onChange({ ...d, x: n.x(), y: n.y(), rotation: n.rotation(), scaleX: n.scaleX(), scaleY: n.scaleY() });
@@ -134,7 +139,7 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true }) 
       )}
     </Group>
   );
-}, (p, n) => p.d === n.d && p.sel === n.sel && p.showLabelBg === n.showLabelBg);
+}, (p, n) => p.d === n.d && p.sel === n.sel && p.showLabelBg === n.showLabelBg && p.onGroupDrag === n.onGroupDrag);
 
 /* ═══ メインアプリ ═══ */
 export default function App() {
@@ -168,10 +173,9 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [localProjects, setLocalProjects] = useState([]);
 
-  const ghToken = import.meta.env.VITE_GITHUB_TOKEN || '';
-  const ghOwner = import.meta.env.VITE_GITHUB_OWNER || '';
-  const ghRepo = import.meta.env.VITE_GITHUB_REPO || '';
-  const ghEnabled = !!(ghToken && ghOwner && ghRepo);
+  const [cloudProjects, setCloudProjects] = useState([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudAvailable, setCloudAvailable] = useState(null); // null=未確認, true/false
 
   const { folders: assets, flat: allAssets } = useMemo(() => parseManifest(manifest), [manifest]);
   const stageRef = useRef(null);
@@ -185,6 +189,8 @@ export default function App() {
     const urlId = new URLSearchParams(location.search).get('id');
     if (urlId) loadProj(urlId);
     if (!localStorage.getItem('olm-v3')) { setTimeout(() => setPanel('help'), 600); localStorage.setItem('olm-v3', '1'); }
+    // クラウド接続確認
+    fetch('/api/list').then(r => { if (r.ok) setCloudAvailable(true); else setCloudAvailable(false); }).catch(() => setCloudAvailable(false));
   }, []);
 
   /* --- オートセーブ(3分) --- */
@@ -370,21 +376,16 @@ export default function App() {
   }, []);
 
   /* --- 保存/読込 --- */
-  const saveToGitHub = async (data) => {
-    if (!ghEnabled) return false;
+  const saveToCloud = async (data) => {
     try {
-      const fn = `${data.id}.json`;
-      const enc = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data, null, 2))));
-      let sha = null;
-      try {
-        const g = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fn}`, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' } });
-        if (g.ok) sha = (await g.json()).sha;
-      } catch {}
-      const r = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fn}`, {
-        method: 'PUT', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: `Update: ${data.name}`, content: enc, ...(sha && { sha }) })
+      const r = await fetch('/api/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
       });
-      return r.ok;
+      if (!r.ok) return false;
+      const j = await r.json();
+      return !!j.ok;
     } catch { return false; }
   };
 
@@ -406,31 +407,66 @@ export default function App() {
     try { setLocalProjects(JSON.parse(localStorage.getItem('olm-projects-list') || '[]')); } catch { setLocalProjects([]); }
   }, []);
 
+  const refreshCloudProjects = useCallback(async () => {
+    setCloudLoading(true);
+    try {
+      const r = await fetch('/api/list');
+      if (!r.ok) { setCloudAvailable(false); setCloudLoading(false); return; }
+      const data = await r.json();
+      if (Array.isArray(data)) { setCloudProjects(data); setCloudAvailable(true); }
+      else { setCloudAvailable(false); }
+    } catch { setCloudAvailable(false); }
+    finally { setCloudLoading(false); }
+  }, []);
+
+  const deleteProject = useCallback(async (id, source) => {
+    if (!confirm('このプロジェクトを削除しますか？')) return;
+    if (source === 'cloud') {
+      try {
+        const r = await fetch(`/api/delete?id=${id}`, { method: 'DELETE' });
+        if (r.ok) { setCloudProjects(p => p.filter(c => c.id !== id)); notify('クラウドから削除'); }
+        else notify('削除失敗', 'err');
+      } catch { notify('削除失敗', 'err'); }
+    }
+    // ローカルも削除
+    try {
+      localStorage.removeItem(`olm-project-${id}`);
+      const list = JSON.parse(localStorage.getItem('olm-projects-list') || '[]');
+      const updated = list.filter(p => p.id !== id);
+      localStorage.setItem('olm-projects-list', JSON.stringify(updated));
+      setLocalProjects(updated);
+      if (source === 'local') notify('削除しました');
+    } catch {}
+  }, [notify]);
+
   const save = useCallback(async (silent = false) => {
     if (!silent) setBusy(true);
     try {
       const data = { id: pid, name: pname, elements: els, bgImage: bg, bgOpacity: bgOp, bgColor, timestamp: new Date().toISOString(), settings: { showLabelBg, snap } };
       let ok = false;
-      if (ghEnabled) { ok = await saveToGitHub(data); if (ok) saveLocal(data); }
-      else ok = saveLocal(data);
-      if (ok) { setDirty(false); history.replaceState({}, '', `?id=${pid}`); if (!silent) notify('保存しました'); }
-      else if (!silent) notify('保存失敗', 'err');
-      return ok;
+      // クラウド保存を試行、失敗時はローカルのみ
+      ok = await saveToCloud(data);
+      saveLocal(data); // ローカルにも常に保存
+      if (ok) { setDirty(false); setCloudAvailable(true); history.replaceState({}, '', `?id=${pid}`); if (!silent) notify('☁️ クラウドに保存しました'); }
+      else {
+        setDirty(false); history.replaceState({}, '', `?id=${pid}`);
+        if (!silent) notify('💾 ローカルに保存しました');
+      }
+      return true;
     } catch { if (!silent) notify('保存失敗', 'err'); return false; }
     finally { if (!silent) setBusy(false); }
-  }, [pid, pname, els, bg, bgOp, bgColor, showLabelBg, snap, ghEnabled, notify]);
+  }, [pid, pname, els, bg, bgOp, bgColor, showLabelBg, snap, notify]);
 
   const loadProj = useCallback(async (id) => {
     if (!id) return; setBusy(true);
     try {
       let d = null;
-      if (ghEnabled) {
-        try {
-          const fn = `${id}.json`;
-          const r = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fn}`, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' } });
-          if (r.ok) { const j = await r.json(); const b = atob(j.content.replace(/\s/g, '')); const bytes = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) bytes[i] = b.charCodeAt(i); d = JSON.parse(new TextDecoder().decode(bytes)); }
-        } catch {}
-      }
+      // クラウドから取得
+      try {
+        const r = await fetch(`/api/load?id=${encodeURIComponent(id)}`);
+        if (r.ok) { d = await r.json(); setCloudAvailable(true); }
+      } catch {}
+      // ローカルフォールバック
       if (!d) { try { const s = localStorage.getItem(`olm-project-${id}`); if (s) d = JSON.parse(s); } catch {} }
       if (!d) { notify('見つかりません', 'err'); setBusy(false); return; }
       setEls(d.elements || []); setBg(d.bgImage || null); setBgOp(d.bgOpacity ?? 0.4); setBgColor(d.bgColor || '#ffffff');
@@ -439,7 +475,7 @@ export default function App() {
       setPanel(null); localStorage.setItem('olm-current-project-id', id); notify('読み込み完了');
     } catch { notify('読込エラー', 'err'); }
     finally { setBusy(false); }
-  }, [ghEnabled, ghToken, ghOwner, ghRepo, notify]);
+  }, [notify]);
 
   const share = useCallback(async () => {
     const ok = await save(true);
@@ -584,6 +620,38 @@ export default function App() {
     setEls(p => p.map(el => selIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
   }, [selIds]);
 
+  const handleGroupDrag = useCallback((draggedId, dx, dy) => {
+    if (selIds.length < 2) {
+      // 単一要素: 通常のドラッグ
+      setEls(p => p.map(el => el.id === draggedId ? { ...el, x: el.x + dx, y: el.y + dy } : el));
+    } else {
+      // 選択グループ全体を移動
+      const newEls = els.map(el => {
+        if (selIds.includes(el.id)) {
+          const applySnap = snap ? (v => Math.round(v / GRID) * GRID) : (v => v);
+          return { ...el, x: applySnap(el.x + dx), y: applySnap(el.y + dy) };
+        }
+        return el;
+      });
+      setEls(newEls);
+      // Konva上のノード位置を更新（ドラッグされた要素以外）
+      const stage = stageRef.current;
+      if (stage) {
+        selIds.forEach(id => {
+          if (id !== draggedId) {
+            const node = stage.findOne('#' + id);
+            if (node) {
+              const updated = newEls.find(e => e.id === id);
+              if (updated) { node.x(updated.x); node.y(updated.y); }
+            }
+          }
+        });
+        stage.batchDraw();
+      }
+    }
+    pushH(els.map(el => selIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
+  }, [selIds, els, snap, pushH]);
+
   const copyId = useCallback(() => {
     navigator.clipboard?.writeText(pid).then(() => notify('IDをコピーしました')).catch(() => prompt('プロジェクトID:', pid));
   }, [pid, notify]);
@@ -683,7 +751,8 @@ export default function App() {
                 <GridLayer />
                 {els.map(el => (
                   <El key={el.id} d={el} sel={selIds.includes(el.id)}
-                    onSel={handleSel} onChange={upd} onEdit={handleEdit} showLabelBg={showLabelBg} />
+                    onSel={handleSel} onChange={upd} onEdit={handleEdit} showLabelBg={showLabelBg}
+                    onGroupDrag={selIds.includes(el.id) && selIds.length > 1 ? handleGroupDrag : null} />
                 ))}
                 {selBox && <Rect x={Math.min(selBox.x1,selBox.x2)} y={Math.min(selBox.y1,selBox.y2)}
                   width={Math.abs(selBox.x2-selBox.x1)} height={Math.abs(selBox.y2-selBox.y1)}
@@ -765,7 +834,7 @@ export default function App() {
 
         {/* ── 右サイドバー ── */}
         <aside className="rsb">
-          <button data-tip="読込" onClick={() => { refreshLocalProjects(); setPanel('load'); }}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+          <button data-tip="読込" onClick={() => { refreshLocalProjects(); refreshCloudProjects(); setPanel('load'); }}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
           <button data-tip="出力" onClick={() => setPanel('export')}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
           <button data-tip="設定" onClick={() => setPanel('settings')}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
           <div className="rsb-sep" />
@@ -844,7 +913,7 @@ export default function App() {
                   <section><h4>ファイル</h4><div className="m-tg">
                     <button onClick={newProject}>📄 新規</button>
                     <button onClick={() => {save(); setPanel(null);}}>💾 保存</button>
-                    <button onClick={() => { refreshLocalProjects(); setPanel('load'); }}>📂 読込</button>
+                    <button onClick={() => { refreshLocalProjects(); refreshCloudProjects(); setPanel('load'); }}>📂 読込</button>
                     <button onClick={share}>🔗 共有</button>
                   </div></section>
                   <section><h4>キャンバス</h4><div className="m-tg">
@@ -886,34 +955,70 @@ export default function App() {
           <div className="modal modal-lg">
             <h3>プロジェクトを開く</h3>
 
-            {/* 最近のプロジェクト */}
+            {/* クラウドプロジェクト */}
+            <div className="load-section">
+              <h4>☁️ クラウド保存</h4>
+              {cloudLoading ? (
+                <div className="load-empty"><div className="spinner" style={{width:20,height:20,borderWidth:2,margin:'0 auto 6px'}}/>読み込み中…</div>
+              ) : cloudAvailable === false ? (
+                <div className="load-empty">クラウドに接続できません<br/><small style={{fontSize:9,color:'var(--txt3)'}}>サーバー設定を確認してください</small></div>
+              ) : cloudProjects.length > 0 ? (
+                <div className="load-list">
+                  {cloudProjects.map(p => (
+                    <div key={p.id} className="load-item-row">
+                      <button className="load-item" onClick={() => loadProj(p.id)}>
+                        <div className="load-item-icon">☁️</div>
+                        <div className="load-item-info">
+                          <div className="load-item-name">{p.name || '無題'}</div>
+                          <div className="load-item-meta">
+                            <span>{fmtDate(p.timestamp)}</span>
+                            <span>{p.id.slice(0,8)}</span>
+                          </div>
+                        </div>
+                        {p.itemCount != null && <span className="load-item-count">{p.itemCount}</span>}
+                      </button>
+                      <button className="load-del-btn" onClick={(e) => { e.stopPropagation(); deleteProject(p.id, 'cloud'); }} title="削除">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="load-empty">クラウドにプロジェクトなし</div>
+              )}
+            </div>
+
+            {/* ローカルプロジェクト */}
             {localProjects.length > 0 && (
               <div className="load-section">
-                <h4>📂 最近のプロジェクト</h4>
+                <h4>💾 ローカル保存</h4>
                 <div className="load-list">
                   {localProjects.map(p => (
-                    <button key={p.id} className="load-item" onClick={() => loadProj(p.id)}>
-                      <div className="load-item-icon">{p.name?.charAt(0) || '?'}</div>
-                      <div className="load-item-info">
-                        <div className="load-item-name">{p.name || '無題'}</div>
-                        <div className="load-item-meta">
-                          <span>{fmtDate(p.timestamp)}</span>
-                          <span>{p.id.slice(0,8)}</span>
+                    <div key={p.id} className="load-item-row">
+                      <button className="load-item" onClick={() => loadProj(p.id)}>
+                        <div className="load-item-icon">{p.name?.charAt(0) || '?'}</div>
+                        <div className="load-item-info">
+                          <div className="load-item-name">{p.name || '無題'}</div>
+                          <div className="load-item-meta">
+                            <span>{fmtDate(p.timestamp)}</span>
+                            <span>{p.id.slice(0,8)}</span>
+                          </div>
                         </div>
-                      </div>
-                      {p.itemCount != null && <span className="load-item-count">{p.itemCount}</span>}
-                    </button>
+                        {p.itemCount != null && <span className="load-item-count">{p.itemCount}</span>}
+                      </button>
+                      <button className="load-del-btn" onClick={(e) => { e.stopPropagation(); deleteProject(p.id, 'local'); }} title="削除">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
             )}
-            {localProjects.length === 0 && <p className="load-empty">保存済みプロジェクトなし</p>}
 
-            <div className="load-divider"><span>または</span></div>
+            <div className="load-divider"><span>IDで読込</span></div>
 
             {/* ID入力 */}
             <div className="load-section">
-              <h4>🔑 IDで読込</h4>
               <input id="lid" type="text" placeholder="プロジェクトIDを入力…" className="modal-input" style={{marginBottom:6, fontFamily:'var(--mono)', fontSize:13}}
                 onKeyDown={e => { if(e.key==='Enter'){const id=e.target.value.trim(); if(id) loadProj(id);} }} />
             </div>
@@ -969,14 +1074,15 @@ export default function App() {
             <h3>⚙️ 設定</h3>
             <div className="help">
               <section>
-                <h4>📦 GitHub連携</h4>
-                <div className={`gh-status-box ${ghEnabled?'gh-enabled':'gh-disabled'}`}>
-                  <p className="gh-status-icon">{ghEnabled?'✅':'⚠️'}</p>
+                <h4>📦 クラウド連携</h4>
+                <div className={`gh-status-box ${cloudAvailable ? 'gh-enabled' : cloudAvailable === false ? 'gh-disabled' : 'gh-disabled'}`}>
+                  <p className="gh-status-icon">{cloudAvailable ? '✅' : cloudAvailable === false ? '⚠️' : '❓'}</p>
                   <div>
-                    <p className="gh-status-title">{ghEnabled?'クラウド保存 有効':'ローカル保存のみ'}</p>
-                    <p className="gh-status-detail">{ghEnabled?<>リポジトリ: <code>{ghOwner}/{ghRepo}</code></>:<small>環境変数(VITE_GITHUB_*)を設定すると有効化</small>}</p>
+                    <p className="gh-status-title">{cloudAvailable ? 'クラウド保存 有効' : cloudAvailable === false ? 'クラウド未接続' : '未確認'}</p>
+                    <p className="gh-status-detail">{cloudAvailable ? '保存時にGitHubリポジトリへ自動保存されます' : <small>サーバー側でGitHub環境変数を設定してください</small>}</p>
                   </div>
                 </div>
+                <button className="modal-cancel" style={{marginTop:8}} onClick={async () => { await refreshCloudProjects(); notify(cloudAvailable ? 'クラウド接続OK' : '接続失敗', cloudAvailable ? 'ok' : 'err'); }}>接続テスト</button>
               </section>
               <section>
                 <h4>🎨 表示設定</h4>
@@ -991,7 +1097,7 @@ export default function App() {
                   <p><b>名前</b><span>{pname}</span></p>
                   <p><b>ID</b><code onClick={copyId} title="クリックでコピー">{pid}</code></p>
                   <p><b>アイテム数</b><span>{els.length}</span></p>
-                  <p><b>保存先</b><span>{ghEnabled?`GitHub (${ghOwner}/${ghRepo})`:'ローカルストレージ'}</span></p>
+                  <p><b>保存先</b><span>{cloudAvailable ? 'クラウド + ローカル' : 'ローカルストレージ'}</span></p>
                 </div>
               </section>
             </div>

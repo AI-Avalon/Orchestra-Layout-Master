@@ -73,7 +73,7 @@ button { font-family: var(--font); }
 @media (min-width:1024px) { .logo-text { display: block; } }
 .pname {
   font-size: 13px; font-weight: 600; background: none; border: none; outline: none;
-  color: var(--txt); width: 100%; max-width: 150px;
+  color: var(--txt); width: 100%; max-width: 200px;
   text-overflow: ellipsis; overflow: hidden; padding: 4px 8px;
   border-radius: 6px; transition: background .12s;
 }
@@ -108,12 +108,14 @@ button { font-family: var(--font); }
   box-shadow: 0 2px 8px var(--accent-glow);
 }
 .hbtn-save:hover { background: var(--accent-h); color: #fff; box-shadow: 0 4px 16px var(--accent-glow); }
-.hbtn-save .save-label { display: none; }
+.hbtn-save .save-label { display: none; white-space: nowrap; }
 .hdr-sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; flex-shrink: 0; }
+@media (min-width:480px) {
+  .hbtn-save .save-label { display: inline; }
+}
 @media (min-width:768px) {
   .hbtn { width: 34px; height: 34px; }
   .hbtn-save { padding: 0 16px; font-size: 13px; }
-  .hbtn-save .save-label { display: inline; }
   .hdr-sep { margin: 0 6px; }
 }
 
@@ -330,7 +332,10 @@ button { font-family: var(--font); }
   transition: all .12s var(--ease); white-space: nowrap;
   font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--txt3);
   letter-spacing: .2px; border-right: 1px solid var(--border);
-  max-width: 140px;
+  max-width: 160px; overflow: hidden;
+}
+.stat-id-wrap > span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .stat-id-wrap:hover { background: var(--accent-l); color: var(--accent); }
 .stat-id-wrap:active { background: var(--accent); color: #fff; }
@@ -562,6 +567,18 @@ button { font-family: var(--font); }
 .load-divider { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .load-divider::before, .load-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .load-divider span { font-size: 10px; color: var(--txt3); font-weight: 600; }
+
+/* ─── Load item row with delete ─── */
+.load-item-row { display: flex; align-items: stretch; gap: 4px; }
+.load-item-row .load-item { flex: 1; min-width: 0; }
+.load-del-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 36px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--txt3); cursor: pointer;
+  transition: all .12s var(--ease);
+}
+.load-del-btn:hover { border-color: #fca5a5; background: var(--danger-l); color: var(--danger); }
+.load-del-btn:active { transform: scale(.9); }
 
 /* ─── ヘルプ ─── */
 .help { max-height: 55vh; overflow-y: auto; padding-right: 4px; }
