@@ -1,0 +1,112 @@
+{
+  "id": "fe4711a0-cf19-44d3-8ae7-94caf752db37",
+  "name": "無題のプロジェクト",
+  "elements": [
+    {
+      "id": "4db72c8c-4ff6-473a-a325-a4c66cd91fb6",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/譜面台A.svg",
+      "label": "",
+      "x": 510.8358132151031,
+      "y": 568.4648815643706,
+      "rotation": 290,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "fd5c3077-2b5d-4c6a-9f91-6b099e5f5521",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/椅子A上.svg",
+      "label": "1st Vn",
+      "x": 362.96588470821337,
+      "y": 481.2619424696772,
+      "rotation": 290,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "28f62d96-1732-4b71-9c2c-be97f7584ef9",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/譜面台A.svg",
+      "label": "",
+      "x": 581.6571607847803,
+      "y": 478.0240193738416,
+      "rotation": 320,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "f863dc13-f0f6-411f-9407-75d742d125d8",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/椅子A上.svg",
+      "label": "2nd Vn",
+      "x": 514.4855481655266,
+      "y": 382.5475924970112,
+      "rotation": 320,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "a78c4666-9f7c-4137-a361-04ae6641c2b7",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/譜面台A.svg",
+      "label": "",
+      "x": 675.729769803223,
+      "y": 439.66753469354296,
+      "rotation": 400,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "1e34e4e1-f932-48c9-8f65-e855bf2817a0",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/椅子A上.svg",
+      "label": "Va",
+      "x": 747.1044056214305,
+      "y": 355.2769095472519,
+      "rotation": 400,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "40ecfcd7-d52f-4578-be9b-b1298c920bdf",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/譜面台A.svg",
+      "label": "",
+      "x": 748.2537652918083,
+      "y": 562.6882430477119,
+      "rotation": 430,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    },
+    {
+      "id": "e09499af-5a53-4d7f-8d6f-b5a18caa5a58",
+      "type": "image",
+      "src": "/svg/人間・譜面台・椅子/椅子A上.svg",
+      "label": "Vc",
+      "x": 881.1222875660901,
+      "y": 532.0053439921162,
+      "rotation": 430,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1,
+      "locked": false
+    }
+  ],
+  "bgImage": null,
+  "updatedAt": "2026-02-09T01:25:43.174Z"
+}
