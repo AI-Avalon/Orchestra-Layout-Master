@@ -72,11 +72,21 @@ const GridLayer = React.memo(() => {
   return img ? <KonvaImage image={img} listening={false} /> : null;
 });
 
-const El = React.memo(({ d, sel, onSel, onChange, onEdit }) => {
+const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true, lockAspect = true }) => {
   const [img] = useImage(d.type === 'image' ? d.src : null);
   const ref = useRef();
+  const labelRef = useRef();
+
   let w = 50, h = 50;
-  if (d.type === 'image' && img) { const r = img.width / img.height; if (r >= 1) { w = 80; h = 80 / r; } else { h = 80; w = 80 * r; } }
+  if (d.type === 'image' && img) {
+    const r = img.width / img.height;
+    if (lockAspect) {
+      if (r >= 1) { w = 80; h = 80 / r; } else { h = 80; w = 80 * r; }
+    } else {
+      w = 80; h = 80;
+    }
+  }
+
   const shapes = {
     rect: <Rect width={80} height={60} fill={d.color || '#6366f1'} opacity={0.8} cornerRadius={4} offsetX={40} offsetY={30} />,
     circle: <Circle radius={30} fill={d.color || '#6366f1'} opacity={0.8} />,
@@ -84,28 +94,33 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit }) => {
     arrow: <Arrow points={[-30, 0, 30, 0]} pointerLength={10} pointerWidth={10} stroke={d.color || '#6366f1'} strokeWidth={5} />,
     line: <Line points={[-40, 0, 40, 0]} stroke={d.color || '#6366f1'} strokeWidth={5} lineCap="round" />,
   };
+
+  // ラベルを常に水平に保つ（親の回転を打ち消す）
+  const labelRotation = -(d.rotation || 0);
+
   return (
     <Group id={d.id} x={d.x} y={d.y} rotation={d.rotation || 0} scaleX={d.scaleX || 1} scaleY={d.scaleY || 1} opacity={d.opacity ?? 1} ref={ref} draggable={!d.locked}
       onClick={e => { e.cancelBubble = true; onSel(e); }} onTap={e => { e.cancelBubble = true; onSel(e); }}
       onDblClick={() => !d.locked && onEdit?.(d)} onDblTap={() => !d.locked && onEdit?.(d)}
-      onDragEnd={e => onChange({ ...d, x: e.target.x(), y: e.target.y() })}
+      onDragStart={e => { e.cancelBubble = true; }}
+      onDragEnd={e => { e.cancelBubble = true; onChange({ ...d, x: e.target.x(), y: e.target.y() }); }}
       onTransformEnd={() => { const n = ref.current; onChange({ ...d, x: n.x(), y: n.y(), rotation: n.rotation(), scaleX: n.scaleX(), scaleY: n.scaleY() }); }}>
       {d.type === 'image' ? (<>
         {img ? <KonvaImage image={img} width={w} height={h} offsetX={w / 2} offsetY={h / 2} /> : <Rect width={40} height={40} fill="#f1f5f9" stroke="#94a3b8" offsetX={20} offsetY={20} cornerRadius={4} />}
         {d.label && (
-          <>
-            {/* 背景 */}
-            <Rect
-              x={-((d.label.length * 7) / 2) - 6}
-              y={-h / 2 - 22}
-              width={d.label.length * 7 + 12}
-              height={18}
-              fill="white"
-              opacity={0.85}
-              cornerRadius={4}
-              listening={false}
-            />
-            {/* ラベルテキスト（デフォルトは黒） */}
+          <Group rotation={labelRotation} ref={labelRef}>
+            {showLabelBg && (
+              <Rect
+                x={-((d.label.length * 7) / 2) - 6}
+                y={-h / 2 - 22}
+                width={d.label.length * 7 + 12}
+                height={18}
+                fill="white"
+                opacity={0.85}
+                cornerRadius={4}
+                listening={false}
+              />
+            )}
             <KonvaText
               text={d.label}
               fontSize={12}
@@ -115,7 +130,7 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit }) => {
               offsetY={-h / 2 - 18}
               listening={false}
             />
-          </>
+          </Group>
         )}
       </>) : d.type === 'shape' ? (shapes[d.shapeType] || null) : (
         <KonvaText text={d.text} fontSize={d.fontSize || 24} fill={d.color || '#000000'} fontFamily="sans-serif" offsetX={((d.text?.length || 0) * 6)} offsetY={12} />
@@ -137,12 +152,25 @@ export default function App() {
   const [selIds, setSelIds] = useState([]);
   const [selBox, setSelBox] = useState(null);
   const [clip, setClip] = useState([]);
-  const [pid, setPid] = useState(uuidv4());
+  const [pid, setPid] = useState(() => {
+    // 既存のプロジェクトIDをチェック、なければ新規作成
+    const urlId = new URLSearchParams(location.search).get('id');
+    const savedId = localStorage.getItem('olm-current-project-id');
+    return urlId || savedId || uuidv4();
+  });
   const [pname, setPname] = useState('無題のプロジェクト');
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(false);
+  const [showLabelBg, setShowLabelBg] = useState(true);
+  const [lockAspect, setLockAspect] = useState(true);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // GitHub設定
+  const [ghToken, setGhToken] = useState(() => localStorage.getItem('olm-gh-token') || '');
+  const [ghOwner, setGhOwner] = useState(() => localStorage.getItem('olm-gh-owner') || '');
+  const [ghRepo, setGhRepo] = useState(() => localStorage.getItem('olm-gh-repo') || '');
 
   const [panel, setPanel] = useState(null);
   const [editMod, setEditMod] = useState(null);
@@ -220,11 +248,12 @@ export default function App() {
   // プリセット配置（改善版：椅子と譜面台を別々におわん型に配置）
   const preset = (type) => {
     const cx = A4_W / 2, cy = A4_H * 0.65, n = [];
-    const chair = findA(['椅子A上', '椅子丸A上', '椅子パイプA上']) || '/svg/人間・譜面台・椅子/椅子A上.svg';
+    // 背もたれ付き椅子を優先（椅子A/B/C/D/Eシリーズは背もたれ付きオーケストラ椅子）
+    const chair = findA(['椅子A上', '椅子B上', '椅子C上', '椅子D上', '椅子E上']) || '/svg/人間・譜面台・椅子/椅子A上.svg';
     const stand = findA(['譜面台A', '譜面台B', '譜面台C']) || '/svg/人間・譜面台・椅子/譜面台A.svg';
-    const piano = findA(['グランドピアノ上', 'グランドピアノ横上']);
-    const timp = findA(['ティンパニ上', 'ティンパニ横']);
-    const bass = findA(['コントラバス上', 'コントラバス横']);
+    const piano = findA(['グランドピアノA', 'グランドピアノB', 'グランドピアノC', 'グランドピアノD']);
+    const timp = findA(['ティンパニAG', 'ティンパニAW']);
+    const bass = findA(['コントラバスA', 'コントラバスB']);
 
     // 椅子と譜面台を別々に配置（譜面台は客席側・下側に、椅子は後ろに）
     const addP = (l, x, y, r = 0, withStand = true, standDist = 45, chairDist = 45) => {
@@ -381,29 +410,293 @@ export default function App() {
     notify(`${n.length}個のアイテムを複製しました`);
   };
 
-  // API
+  // GitHub設定を保存
+  const saveGhConfig = (token, owner, repo) => {
+    if (token) localStorage.setItem('olm-gh-token', token);
+    if (owner) localStorage.setItem('olm-gh-owner', owner);
+    if (repo) localStorage.setItem('olm-gh-repo', repo);
+  };
+
+  // GitHub APIを使用してプロジェクトを保存
+  const saveToGitHub = async (projectData, silent = false) => {
+    if (!ghToken || !ghOwner || !ghRepo) {
+      if (!silent) notify('GitHub設定が必要です', 'err');
+      return false;
+    }
+
+    try {
+      const fileName = `${projectData.id}.json`;
+      const content = JSON.stringify(projectData, null, 2);
+      // UTF-8エンコード対応
+      const encodedContent = btoa(String.fromCharCode(...new TextEncoder().encode(content)));
+
+      // 既存ファイルのSHAを取得（更新の場合に必要）
+      let sha = null;
+      try {
+        const getRes = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fileName}`, {
+          headers: {
+            'Authorization': `token ${ghToken}`,
+            'Accept': 'application/vnd.github.v3+json'
+          }
+        });
+        if (getRes.ok) {
+          const data = await getRes.json();
+          sha = data.sha;
+        }
+      } catch (e) {
+        // ファイルが存在しない場合は新規作成
+      }
+
+      // ファイルを作成/更新
+      const putRes = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fileName}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `token ${ghToken}`,
+          'Accept': 'application/vnd.github.v3+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          message: `Update project: ${projectData.name}`,
+          content: encodedContent,
+          ...(sha && { sha })
+        })
+      });
+
+      if (!putRes.ok) {
+        const error = await putRes.json();
+        throw new Error(error.message || 'GitHub保存に失敗しました');
+      }
+
+      if (!silent) notify(`GitHub保存完了 ID: ${pid.slice(0, 8)}...`);
+      return true;
+    } catch (err) {
+      console.error('GitHub保存エラー:', err);
+      if (!silent) notify(`GitHub保存失敗: ${err.message}`, 'err');
+      return false;
+    }
+  };
+
+  // localStorageにフォールバック保存
+  const saveToLocalStorage = (projectData, silent = false) => {
+    try {
+      localStorage.setItem(`olm-project-${projectData.id}`, JSON.stringify(projectData));
+      localStorage.setItem('olm-current-project-id', projectData.id);
+
+      // プロジェクト一覧を更新
+      const projectsList = JSON.parse(localStorage.getItem('olm-projects-list') || '[]');
+      const existingIndex = projectsList.findIndex(p => p.id === projectData.id);
+      const projectMeta = {
+        id: projectData.id,
+        name: projectData.name,
+        timestamp: projectData.timestamp,
+        itemCount: projectData.elements.length
+      };
+
+      if (existingIndex >= 0) {
+        projectsList[existingIndex] = projectMeta;
+      } else {
+        projectsList.unshift(projectMeta);
+      }
+
+      if (projectsList.length > 20) {
+        const removed = projectsList.splice(20);
+        removed.forEach(p => localStorage.removeItem(`olm-project-${p.id}`));
+      }
+
+      localStorage.setItem('olm-projects-list', JSON.stringify(projectsList));
+      if (!silent) notify(`ローカル保存完了 ID: ${projectData.id.slice(0, 8)}...`);
+      return true;
+    } catch (err) {
+      console.error('localStorage保存エラー:', err);
+      if (!silent) notify('ローカル保存に失敗しました', 'err');
+      return false;
+    }
+  };
+
+  // 統合保存関数（GitHub優先、フォールバックとしてlocalStorage）
   const save = async (silent = false) => {
     if (!silent) setBusy(true);
     try {
-      const r = await fetchT('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pid, name: pname, elements: els, bgImage: bg, bgOpacity: bgOp, timestamp: new Date().toISOString() }) }, 15000);
-      if (r.ok) { if (!silent) notify(`保存しました ID: ${pid.slice(0, 8)}…`); history.replaceState({}, '', `?id=${pid}`); return true; }
-      if (!silent) notify('保存失敗', 'err');
-    } catch { if (!silent) notify('通信エラー', 'err'); }
-    finally { if (!silent) setBusy(false); }
-    return false;
+      const projectData = {
+        id: pid,
+        name: pname,
+        elements: els,
+        bgImage: bg,
+        bgOpacity: bgOp,
+        bgColor: bgColor,
+        timestamp: new Date().toISOString(),
+        settings: {
+          showLabelBg,
+          lockAspect,
+          snap
+        }
+      };
+
+      // GitHub設定がある場合はGitHubに保存
+      let success = false;
+      if (ghToken && ghOwner && ghRepo) {
+        success = await saveToGitHub(projectData, silent);
+        // GitHubに保存成功した場合もlocalStorageにバックアップ
+        if (success) {
+          saveToLocalStorage(projectData, true);
+        }
+      } else {
+        // GitHub設定がない場合はlocalStorageに保存
+        success = saveToLocalStorage(projectData, silent);
+      }
+
+      if (success) {
+        history.replaceState({}, '', `?id=${pid}`);
+      }
+      return success;
+    } catch (err) {
+      console.error('保存エラー:', err);
+      if (!silent) notify('保存に失敗しました', 'err');
+      return false;
+    } finally {
+      if (!silent) setBusy(false);
+    }
   };
 
-  const loadProj = async (id) => {
-    if (!id) return; setBusy(true);
+  // GitHubからプロジェクトを読み込み
+  const loadFromGitHub = async (id) => {
+    if (!ghToken || !ghOwner || !ghRepo) {
+      return null;
+    }
+
     try {
-      const r = await fetchT(`/api/load?id=${id}`, {}, 10000);
-      if (r.ok) { const d = await r.json(); setEls(d.elements || []); setBg(d.bgImage || null); setBgOp(d.bgOpacity ?? 0.4); setPname(d.name || '無題'); setPid(id); setHist([d.elements || []]); setHIdx(0); setPanel(null); notify('読み込みました'); }
-      else notify('見つかりません', 'err');
-    } catch { notify('読込エラー', 'err'); }
-    finally { setBusy(false); }
+      const fileName = `${id}.json`;
+      const res = await fetch(`https://api.github.com/repos/${ghOwner}/${ghRepo}/contents/${fileName}`, {
+        headers: {
+          'Authorization': `token ${ghToken}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      });
+
+      if (!res.ok) {
+        return null;
+      }
+
+      const data = await res.json();
+      // UTF-8デコード対応
+      const binaryString = atob(data.content.replace(/\s/g, ''));
+      const bytes = new Uint8Array(binaryString.length);
+      for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      const content = new TextDecoder().decode(bytes);
+      return JSON.parse(content);
+    } catch (err) {
+      console.error('GitHub読み込みエラー:', err);
+      return null;
+    }
   };
 
-  const share = async () => { const ok = await save(true); if (ok) { await navigator.clipboard.writeText(`${location.origin}${location.pathname}?id=${pid}`); notify('共有リンクをコピーしました'); } else notify('保存失敗', 'err'); };
+  // localStorageからプロジェクトを読み込み
+  const loadFromLocalStorage = (id) => {
+    try {
+      const projectJson = localStorage.getItem(`olm-project-${id}`);
+      if (!projectJson) return null;
+      return JSON.parse(projectJson);
+    } catch (err) {
+      console.error('localStorage読み込みエラー:', err);
+      return null;
+    }
+  };
+
+  // 統合読み込み関数（GitHub優先、フォールバックとしてlocalStorage）
+  const loadProj = async (id) => {
+    if (!id) return;
+    setBusy(true);
+    try {
+      // GitHub設定がある場合はGitHubから読み込みを試みる
+      let d = null;
+      if (ghToken && ghOwner && ghRepo) {
+        d = await loadFromGitHub(id);
+        if (d) {
+          notify('GitHubからプロジェクトを読み込みました');
+        }
+      }
+
+      // GitHubから読み込めなかった場合はlocalStorageから読み込み
+      if (!d) {
+        d = loadFromLocalStorage(id);
+        if (d) {
+          notify('ローカルからプロジェクトを読み込みました');
+        }
+      }
+
+      if (!d) {
+        notify('プロジェクトが見つかりません', 'err');
+        setBusy(false);
+        return;
+      }
+
+      setEls(d.elements || []);
+      setBg(d.bgImage || null);
+      setBgOp(d.bgOpacity ?? 0.4);
+      setBgColor(d.bgColor || '#ffffff');
+      setPname(d.name || '無題のプロジェクト');
+      setPid(id);
+      setHist([d.elements || []]);
+      setHIdx(0);
+
+      // 設定を復元
+      if (d.settings) {
+        setShowLabelBg(d.settings.showLabelBg ?? true);
+        setLockAspect(d.settings.lockAspect ?? true);
+        setSnap(d.settings.snap ?? false);
+      }
+
+      setPanel(null);
+      localStorage.setItem('olm-current-project-id', id);
+    } catch (err) {
+      console.error('読み込みエラー:', err);
+      notify('読み込みに失敗しました', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const share = async () => {
+    const ok = await save(true);
+    if (ok) {
+      const shareUrl = `${location.origin}${location.pathname}?id=${pid}`;
+      const shareText = ghToken && ghOwner && ghRepo
+        ? `共有リンク（GitHub保存済み）をコピーしました\n受信者もGitHub設定が必要です`
+        : `共有リンク（ローカル保存）をコピーしました\n※このリンクは同じブラウザでのみ有効です`;
+
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        notify(shareText);
+      } catch {
+        // クリップボードAPIが使えない場合
+        prompt('このURLをコピーしてください:', shareUrl);
+      }
+    } else {
+      notify('保存に失敗したため共有できません', 'err');
+    }
+  };
+
+  // 新規プロジェクト作成
+  const newProject = () => {
+    if (els.length > 0 && !confirm('現在のプロジェクトは保存されていますか？\n新規作成すると現在の内容は失われます。')) {
+      return;
+    }
+    const newId = uuidv4();
+    setPid(newId);
+    setPname('無題のプロジェクト');
+    setEls([]);
+    setBg(null);
+    setBgOp(0.4);
+    setBgColor('#ffffff');
+    setSelIds([]);
+    setHist([[]]);
+    setHIdx(0);
+    localStorage.setItem('olm-current-project-id', newId);
+    history.replaceState({}, '', `?id=${newId}`);
+    notify('新規プロジェクトを作成しました');
+  };
 
   const reset = () => {
     if (!confirm('すべてクリアしますか？\n※この操作は取り消せません')) return;
@@ -622,10 +915,45 @@ export default function App() {
     }, 150);
   };
 
-  // キャンバスイベント
-  const onDown = e => { if (e.target === e.target.getStage()) { setSelIds([]); const p = e.target.getStage().getPointerPosition(); if (p) setSelBox({ x1: p.x, y1: p.y, x2: p.x, y2: p.y }); } };
-  const onMove = e => { if (!selBox) return; const p = e.target.getStage().getPointerPosition(); if (p) setSelBox(b => ({ ...b, x2: p.x, y2: p.y })); };
-  const onUp = () => { if (!selBox) return; const x1 = Math.min(selBox.x1, selBox.x2), x2 = Math.max(selBox.x1, selBox.x2), y1 = Math.min(selBox.y1, selBox.y2), y2 = Math.max(selBox.y1, selBox.y2); if (Math.abs(x2 - x1) > 5 && Math.abs(y2 - y1) > 5) setSelIds(els.filter(e => e.x >= x1 && e.x <= x2 && e.y >= y1 && e.y <= y2).map(e => e.id)); setSelBox(null); };
+  // キャンバスイベント（タッチ操作改善）
+  const onDown = e => {
+    // 要素をクリック/タッチした場合は範囲選択を開始しない
+    if (e.target !== e.target.getStage()) {
+      setIsDragging(true);
+      return;
+    }
+
+    // 背景をクリック/タッチした場合のみ範囲選択を開始
+    setSelIds([]);
+    const p = e.target.getStage().getPointerPosition();
+    if (p) {
+      setSelBox({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+    }
+  };
+
+  const onMove = e => {
+    if (isDragging) return; // 要素をドラッグ中は範囲選択しない
+    if (!selBox) return;
+    const p = e.target.getStage().getPointerPosition();
+    if (p) {
+      setSelBox(b => ({ ...b, x2: p.x, y2: p.y }));
+    }
+  };
+
+  const onUp = () => {
+    setIsDragging(false);
+    if (!selBox) return;
+    const x1 = Math.min(selBox.x1, selBox.x2);
+    const x2 = Math.max(selBox.x1, selBox.x2);
+    const y1 = Math.min(selBox.y1, selBox.y2);
+    const y2 = Math.max(selBox.y1, selBox.y2);
+
+    // 十分な範囲がドラッグされた場合のみ選択
+    if (Math.abs(x2 - x1) > 5 && Math.abs(y2 - y1) > 5) {
+      setSelIds(els.filter(e => e.x >= x1 && e.x <= x2 && e.y >= y1 && e.y <= y2).map(e => e.id));
+    }
+    setSelBox(null);
+  };
 
   // キーボード
   useEffect(() => {
@@ -672,6 +1000,9 @@ export default function App() {
           <input value={pname} onChange={e => setPname(e.target.value)} className="pname" placeholder="プロジェクト名" />
         </div>
         <div className="hdr-r">
+          <button className="hbtn" onClick={newProject} title="新規プロジェクト">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          </button>
           <button className="hbtn" onClick={undo} title="元に戻す">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13"/></svg>
           </button>
@@ -758,7 +1089,7 @@ export default function App() {
                 <Rect x={0} y={0} width={A4_W} height={A4_H} fill={bgColor} listening={false} />
                 {bg && <BgLayer src={bg} opacity={bgOp} />}
                 <GridLayer />
-                {els.map(el => <El key={el.id} d={el} sel={selIds.includes(el.id)} onSel={() => setSelIds(p => p.includes(el.id) ? p : [el.id])} onChange={upd} onEdit={handleEdit} />)}
+                {els.map(el => <El key={el.id} d={el} sel={selIds.includes(el.id)} onSel={() => setSelIds(p => p.includes(el.id) ? p : [el.id])} onChange={upd} onEdit={handleEdit} showLabelBg={showLabelBg} lockAspect={lockAspect} />)}
                 {selBox && <Rect x={Math.min(selBox.x1, selBox.x2)} y={Math.min(selBox.y1, selBox.y2)} width={Math.abs(selBox.x2 - selBox.x1)} height={Math.abs(selBox.y2 - selBox.y1)} fill="rgba(99,102,241,.08)" stroke="#6366f1" strokeWidth={1} dash={[4, 4]} listening={false} />}
                 <Transformer ref={trRef} boundBoxFunc={(o, n) => n.width < 5 ? o : n} />
               </Layer>
@@ -807,6 +1138,19 @@ export default function App() {
           <div className="stat">
             <button className={`stat-chip ${snap ? 'on' : ''}`} onClick={() => setSnap(!snap)}>⊞ スナップ</button>
             <span>{els.length} items</span>
+            <button
+              className="stat-chip stat-id"
+              onClick={() => {
+                navigator.clipboard.writeText(pid).then(() => {
+                  notify('プロジェクトIDをコピーしました');
+                }).catch(() => {
+                  prompt('プロジェクトID:', pid);
+                });
+              }}
+              title="クリックしてIDをコピー"
+            >
+              🆔 {pid.slice(0, 8)}...
+            </button>
             <button className="stat-chip" onClick={() => setCounter(!counter)}>📋 集計</button>
           </div>
 
@@ -837,6 +1181,7 @@ export default function App() {
         <aside className="rsb">
           <button onClick={() => setPanel('load')} title="読込"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
           <button onClick={() => setPanel('export')} title="出力"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+          <button onClick={() => setPanel('settings')} title="設定"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6m9.66-9h-6m-6 0h-6m14.66 7.07l-4.24-4.24m-6 0l-4.24 4.24m12.72-10.9l-4.24 4.25m-6 0L2.34 5.93"/></svg></button>
           <div className="rsb-sep" />
           <button className="rsb-danger" onClick={reset} title="リセット"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg></button>
           <button onClick={() => setPanel('help')} title="ヘルプ"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
@@ -923,18 +1268,22 @@ export default function App() {
               {panel === 'tools' && (
                 <div className="m-tools">
                   <section><h4>ファイル</h4><div className="m-tg">
+                    <button onClick={newProject}>📄 新規</button>
                     <button onClick={() => { save(); setPanel(null); }}>💾 保存</button>
                     <button onClick={() => setPanel('load')}>📂 読込</button>
                     <button onClick={share}>🔗 共有</button>
-                    <button onClick={() => setCounter(!counter)}>📋 集計</button>
                   </div></section>
                   <section><h4>キャンバス</h4><div className="m-tg">
                     <button className={snap ? 'on' : ''} onClick={() => setSnap(!snap)}>🧲 スナップ</button>
                     <button onClick={undo}>↩️ 戻す</button>
                     <button onClick={redo}>↪️ やり直し</button>
+                    <button onClick={() => setCounter(!counter)}>📋 集計</button>
+                  </div></section>
+                  <section><h4>システム</h4><div className="m-tg">
+                    <button onClick={() => setPanel('settings')}>⚙️ 設定</button>
+                    <button onClick={() => setPanel('help')}>❓ ヘルプ</button>
                     <button className="danger" onClick={() => { reset(); setPanel(null); }}>🗑️ リセット</button>
                   </div></section>
-                  <section><h4>ヘルプ</h4><button className="m-full-btn" onClick={() => setPanel('help')}>❓ 使い方ガイド</button></section>
                 </div>
               )}
             </div>
@@ -1054,6 +1403,107 @@ export default function App() {
               </section>
             </div>
             <button className="modal-ok" onClick={() => setPanel(null)}>閉じる</button>
+          </div>
+        </div>
+      )}
+
+      {/* ── モーダル: 設定 ── */}
+      {panel === 'settings' && (
+        <div className="modal-bg" onClick={e => e.target === e.currentTarget && setPanel(null)}>
+          <div className="modal modal-lg">
+            <h3>⚙️ 設定</h3>
+            <div className="help">
+              <section>
+                <h4>📦 GitHub連携設定</h4>
+                <p className="modal-desc">
+                  GitHub Personal Access Tokenを設定すると、プロジェクトをGitHubリポジトリに保存できます。<br/>
+                  <small>※TOKENは「repo」スコープが必要です。<a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">こちらで作成</a></small>
+                </p>
+                <div className="settings-form">
+                  <label>
+                    <span>GitHub Personal Access Token:</span>
+                    <input
+                      type="password"
+                      value={ghToken}
+                      onChange={e => setGhToken(e.target.value)}
+                      placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                      className="modal-input"
+                    />
+                  </label>
+                  <label>
+                    <span>リポジトリオーナー (ユーザー名 or 組織名):</span>
+                    <input
+                      type="text"
+                      value={ghOwner}
+                      onChange={e => setGhOwner(e.target.value)}
+                      placeholder="username"
+                      className="modal-input"
+                    />
+                  </label>
+                  <label>
+                    <span>リポジトリ名:</span>
+                    <input
+                      type="text"
+                      value={ghRepo}
+                      onChange={e => setGhRepo(e.target.value)}
+                      placeholder="orchestra-layouts"
+                      className="modal-input"
+                    />
+                  </label>
+                  <button
+                    className="modal-ok"
+                    onClick={() => {
+                      saveGhConfig(ghToken, ghOwner, ghRepo);
+                      notify('GitHub設定を保存しました');
+                      setPanel(null);
+                    }}
+                  >
+                    設定を保存
+                  </button>
+                  {ghToken && ghOwner && ghRepo && (
+                    <p className="modal-success">✅ GitHub連携が有効です</p>
+                  )}
+                </div>
+              </section>
+              <section>
+                <h4>🎨 表示設定</h4>
+                <div className="settings-toggles">
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={showLabelBg}
+                      onChange={e => setShowLabelBg(e.target.checked)}
+                    />
+                    <span>ラベル背景を表示</span>
+                  </label>
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={lockAspect}
+                      onChange={e => setLockAspect(e.target.checked)}
+                    />
+                    <span>画像のアスペクト比を固定</span>
+                  </label>
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={snap}
+                      onChange={e => setSnap(e.target.checked)}
+                    />
+                    <span>グリッドにスナップ</span>
+                  </label>
+                </div>
+              </section>
+              <section>
+                <h4>📋 プロジェクト情報</h4>
+                <div className="project-info">
+                  <p><b>プロジェクトID:</b> <code>{pid}</code></p>
+                  <p><b>アイテム数:</b> {els.length}</p>
+                  <p><b>保存先:</b> {ghToken && ghOwner && ghRepo ? `GitHub (${ghOwner}/${ghRepo})` : 'ローカルストレージのみ'}</p>
+                </div>
+              </section>
+            </div>
+            <button className="modal-cancel" onClick={() => setPanel(null)}>閉じる</button>
           </div>
         </div>
       )}
