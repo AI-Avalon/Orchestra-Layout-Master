@@ -6,9 +6,11 @@ import PptxGenJS from "pptxgenjs";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import './App.css';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+// PDF.js workerをローカルバンドルから読み込む（CDNエラー回避）
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 /* ═══════════════════════════════════════════
    定数
@@ -90,9 +92,33 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit }) => {
       onTransformEnd={() => { const n = ref.current; onChange({ ...d, x: n.x(), y: n.y(), rotation: n.rotation(), scaleX: n.scaleX(), scaleY: n.scaleY() }); }}>
       {d.type === 'image' ? (<>
         {img ? <KonvaImage image={img} width={w} height={h} offsetX={w / 2} offsetY={h / 2} /> : <Rect width={40} height={40} fill="#f1f5f9" stroke="#94a3b8" offsetX={20} offsetY={20} cornerRadius={4} />}
-        {d.label && <KonvaText text={d.label} fontSize={13} fill="#1e40af" fontStyle="bold" offsetX={(d.label.length * 6.5) / 2} offsetY={-h / 2 - 16} stroke="white" strokeWidth={2.5} listening={false} />}
+        {d.label && (
+          <>
+            {/* 背景 */}
+            <Rect
+              x={-((d.label.length * 7) / 2) - 6}
+              y={-h / 2 - 22}
+              width={d.label.length * 7 + 12}
+              height={18}
+              fill="white"
+              opacity={0.85}
+              cornerRadius={4}
+              listening={false}
+            />
+            {/* ラベルテキスト（デフォルトは黒） */}
+            <KonvaText
+              text={d.label}
+              fontSize={12}
+              fill={d.labelColor || '#000000'}
+              fontStyle="bold"
+              offsetX={(d.label.length * 6) / 2}
+              offsetY={-h / 2 - 18}
+              listening={false}
+            />
+          </>
+        )}
       </>) : d.type === 'shape' ? (shapes[d.shapeType] || null) : (
-        <KonvaText text={d.text} fontSize={d.fontSize || 24} fill={d.color || '#1e293b'} fontFamily="sans-serif" offsetX={((d.text?.length || 0) * 6)} offsetY={12} />
+        <KonvaText text={d.text} fontSize={d.fontSize || 24} fill={d.color || '#000000'} fontFamily="sans-serif" offsetX={((d.text?.length || 0) * 6)} offsetY={12} />
       )}
     </Group>
   );
@@ -107,6 +133,7 @@ export default function App() {
   const [hIdx, setHIdx] = useState(0);
   const [bg, setBg] = useState(null);
   const [bgOp, setBgOp] = useState(0.4);
+  const [bgColor, setBgColor] = useState('#ffffff');
   const [selIds, setSelIds] = useState([]);
   const [selBox, setSelBox] = useState(null);
   const [clip, setClip] = useState([]);
@@ -136,6 +163,16 @@ export default function App() {
     if (urlId) loadProj(urlId);
     if (!localStorage.getItem('olm-v')) { setTimeout(() => setPanel('help'), 800); localStorage.setItem('olm-v', '1'); }
   }, []);
+
+  // オートセーブ（3分ごと）
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (els.length > 0) {
+        save(true); // サイレント保存
+      }
+    }, 180000); // 3分
+    return () => clearInterval(interval);
+  }, [els]);
 
   // ズーム
   useEffect(() => {
@@ -180,51 +217,123 @@ export default function App() {
     return null;
   };
 
-  // プリセット
+  // プリセット配置（改善版：椅子と譜面台を別々におわん型に配置）
   const preset = (type) => {
-    const cx = A4_W / 2, cy = A4_H * 0.72, n = [];
+    const cx = A4_W / 2, cy = A4_H * 0.65, n = [];
     const chair = findA(['椅子A上', '椅子丸A上', '椅子パイプA上']) || '/svg/人間・譜面台・椅子/椅子A上.svg';
     const stand = findA(['譜面台A', '譜面台B', '譜面台C']) || '/svg/人間・譜面台・椅子/譜面台A.svg';
     const piano = findA(['グランドピアノ上', 'グランドピアノ横上']);
     const timp = findA(['ティンパニ上', 'ティンパニ横']);
     const bass = findA(['コントラバス上', 'コントラバス横']);
 
-    const addP = (l, x, y, r = 0, ws = true, g = 42) => {
-      n.push({ id: uuidv4(), type: 'image', src: chair, label: l, x, y, rotation: r, scaleX: 1, scaleY: 1, opacity: 1, locked: false });
-      if (ws) { const rd = r * Math.PI / 180; n.push({ id: uuidv4(), type: 'image', src: stand, label: '', x: x - g * Math.cos(rd), y: y - g * Math.sin(rd) * 0.7, rotation: r, scaleX: 1, scaleY: 1, opacity: 1, locked: false }); }
+    // 椅子と譜面台を別々に配置（譜面台は客席側・下側に、椅子は後ろに）
+    const addP = (l, x, y, r = 0, withStand = true, standDist = 45, chairDist = 45) => {
+      const rd = r * Math.PI / 180;
+      // 譜面台を客席側（下・前方）に配置
+      if (withStand) {
+        n.push({
+          id: uuidv4(), type: 'image', src: stand, label: '',
+          x: x - standDist * Math.cos(rd),
+          y: y - standDist * Math.sin(rd) * 0.6,
+          rotation: r, scaleX: 1, scaleY: 1, opacity: 1, locked: false
+        });
+      }
+      // 椅子を後ろ側に配置（IDラベル付き）
+      n.push({
+        id: uuidv4(), type: 'image', src: chair, label: l,
+        x: x + chairDist * Math.cos(rd),
+        y: y + chairDist * Math.sin(rd) * 0.6,
+        rotation: r, scaleX: 1, scaleY: 1, opacity: 1, locked: false
+      });
     };
     const addS = (l, x, y, r, s) => { if (s) n.push({ id: uuidv4(), type: 'image', src: s, label: l, x, y, rotation: r, scaleX: 1, scaleY: 1, opacity: 1, locked: false }); };
 
     if (type === 'quartet') {
-      [{ l: '1st Vn', a: 200 }, { l: '2nd Vn', a: 230 }, { l: 'Va', a: 310 }, { l: 'Vc', a: 340 }].forEach(c => { const rd = c.a * Math.PI / 180; addP(c.l, cx + 200 * Math.cos(rd), cy + 200 * Math.sin(rd) * 0.7, c.a + 90); });
+      // 弦楽四重奏 - おわん型配置
+      [{ l: '1st Vn', a: 200 }, { l: '2nd Vn', a: 230 }, { l: 'Va', a: 310 }, { l: 'Vc', a: 340 }].forEach(c => {
+        const rd = c.a * Math.PI / 180;
+        addP(c.l, cx + 180 * Math.cos(rd), cy + 180 * Math.sin(rd) * 0.65, c.a + 90);
+      });
     } else if (type === 'orchestra') {
-      [{ n: '1st Vn', r: 280, s: 165, e: 225, c: 8 }, { n: '2nd Vn', r: 380, s: 165, e: 225, c: 6 }, { n: 'Va', r: 380, s: 315, e: 375, c: 6 }, { n: 'Vc', r: 280, s: 315, e: 375, c: 6 }, { n: 'Cb', r: 480, s: 300, e: 360, c: 4, sp: 1 }]
-        .forEach(sec => { const step = (sec.e - sec.s) / (sec.c - 1); for (let i = 0; i < sec.c; i++) { const d = sec.s + step * i, rd = d * Math.PI / 180, x = cx + sec.r * Math.cos(rd), y = cy + sec.r * Math.sin(rd) * 0.7; if (sec.sp && bass) addS(`${sec.n}${i + 1}`, x, y, d + 90, bass); else addP(`${sec.n}${i + 1}`, x, y, d + 90, i % 2 === 0); } });
-      [['Fl1', 'Fl2', 'Ob1', 'Ob2'], ['Cl1', 'Cl2', 'Fg1', 'Fg2']].forEach((row, ri) => row.forEach((inst, i) => addP(inst, cx - 120 + i * 80, cy - 160 - ri * 70)));
-      for (let i = 0; i < 4; i++) addP(`Hr${i + 1}`, cx - 180 - i * 60, cy - 300, 15);
-      for (let i = 0; i < 3; i++) addP(`Trp${i + 1}`, cx + 100 + i * 70, cy - 300, -15);
-      for (let i = 0; i < 3; i++) addP(`Trb${i + 1}`, cx + 100 + i * 70, cy - 370, -15);
-      addP('Tuba', cx + 320, cy - 370, -20);
-      if (timp) addS('Timpani', cx - 250, cy - 380, 20, timp);
-      n.push({ id: uuidv4(), type: 'shape', shapeType: 'rect', color: '#94a3b8', label: '指揮者', x: cx, y: cy + 100, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false });
+      // オーケストラ - 完全なおわん型配置
+      [
+        { n: '1st Vn', r: 260, s: 165, e: 225, c: 8 },
+        { n: '2nd Vn', r: 360, s: 165, e: 225, c: 6 },
+        { n: 'Va', r: 360, s: 315, e: 375, c: 6 },
+        { n: 'Vc', r: 260, s: 315, e: 375, c: 6 },
+        { n: 'Cb', r: 450, s: 300, e: 360, c: 4, sp: 1 }
+      ].forEach(sec => {
+        const step = (sec.e - sec.s) / (sec.c - 1);
+        for (let i = 0; i < sec.c; i++) {
+          const angle = sec.s + step * i;
+          const rd = angle * Math.PI / 180;
+          const x = cx + sec.r * Math.cos(rd);
+          const y = cy + sec.r * Math.sin(rd) * 0.65;
+          if (sec.sp && bass) {
+            addS(`${sec.n}${i + 1}`, x, y, angle + 90, bass);
+          } else {
+            addP(`${sec.n}${i + 1}`, x, y, angle + 90, true, 40, 40);
+          }
+        }
+      });
+      // 木管 - おわん型
+      const woodwinds = [['Fl1', 'Fl2', 'Ob1', 'Ob2'], ['Cl1', 'Cl2', 'Fg1', 'Fg2']];
+      woodwinds.forEach((row, ri) => {
+        row.forEach((inst, i) => {
+          const x = cx - 120 + i * 80;
+          const y = cy - 180 - ri * 65;
+          addP(inst, x, y, 0);
+        });
+      });
+      // 金管 - おわん型
+      for (let i = 0; i < 4; i++) addP(`Hr${i + 1}`, cx - 180 - i * 60, cy - 320, 10);
+      for (let i = 0; i < 3; i++) addP(`Trp${i + 1}`, cx + 80 + i * 70, cy - 320, -10);
+      for (let i = 0; i < 3; i++) addP(`Trb${i + 1}`, cx + 80 + i * 70, cy - 390, -10);
+      addP('Tuba', cx + 300, cy - 390, -15);
+      if (timp) addS('Timpani', cx - 280, cy - 400, 15, timp);
+      n.push({ id: uuidv4(), type: 'shape', shapeType: 'rect', color: '#64748b', label: '指揮者', x: cx, y: cy + 120, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false });
     } else if (type === 'bigband') {
-      [{ y: cy - 50, c: 5, n: 'Sax' }, { y: cy - 130, c: 4, n: 'Trb' }, { y: cy - 210, c: 4, n: 'Trp' }].forEach(r => { const sx = cx - (r.c - 1) * 50; for (let i = 0; i < r.c; i++) addP(`${r.n}${i + 1}`, sx + i * 100, r.y); });
+      // ビッグバンド - 緩やかなおわん型
+      [{ y: cy - 50, c: 5, n: 'Sax' }, { y: cy - 130, c: 4, n: 'Trb' }, { y: cy - 210, c: 4, n: 'Trp' }].forEach(r => {
+        const startX = cx - (r.c - 1) * 50;
+        for (let i = 0; i < r.c; i++) {
+          const angle = (i - (r.c - 1) / 2) * 8;
+          addP(`${r.n}${i + 1}`, startX + i * 100, r.y, angle);
+        }
+      });
       if (piano) addS('Piano', cx - 450, cy, -15, piano);
       n.push({ id: uuidv4(), type: 'shape', shapeType: 'circle', color: '#64748b', label: 'Drums', x: cx + 350, y: cy - 80, rotation: 0, scaleX: 2, scaleY: 2, opacity: 1, locked: false });
-      addP('Bass', cx + 450, cy, -20, false); addP('Guitar', cx - 350, cy + 50, 20);
+      addP('Bass', cx + 450, cy, -20, false);
+      addP('Guitar', cx - 350, cy + 50, 20);
     } else if (type === 'chamber') {
-      [{ l: 'Flute', x: -200 }, { l: 'Oboe', x: -100 }, { l: 'Clarinet', x: 0 }, { l: 'Horn', x: 100 }, { l: 'Bassoon', x: 200 }].forEach(p => addP(p.l, cx + p.x, cy - 100));
+      // 木管五重奏 - おわん型
+      [{ l: 'Flute', a: 180 }, { l: 'Oboe', a: 200 }, { l: 'Clarinet', a: 270 }, { l: 'Horn', a: 340 }, { l: 'Bassoon', a: 360 }].forEach(p => {
+        const rd = p.a * Math.PI / 180;
+        addP(p.l, cx + 220 * Math.cos(rd), cy - 120 + 220 * Math.sin(rd) * 0.5, p.a + 90);
+      });
     } else if (type === 'choir') {
-      ['Soprano', 'Alto', 'Tenor', 'Bass'].forEach((pt, ri) => { for (let i = 0; i < 6; i++) addP(`${pt}${i + 1}`, cx - 200 + i * 80, cy - 150 + ri * 55, 0, false); });
-      n.push({ id: uuidv4(), type: 'shape', shapeType: 'rect', color: '#94a3b8', label: '指揮者', x: cx, y: cy + 80, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false });
-      if (piano) addS('Piano', cx - 400, cy - 50, -10, piano);
+      // 合唱 - 緩やかなおわん型
+      ['Soprano', 'Alto', 'Tenor', 'Bass'].forEach((pt, ri) => {
+        for (let i = 0; i < 6; i++) {
+          const angle = (i - 2.5) * 5;
+          addP(`${pt}${i + 1}`, cx - 200 + i * 80, cy - 170 + ri * 60, angle, false);
+        }
+      });
+      n.push({ id: uuidv4(), type: 'shape', shapeType: 'rect', color: '#64748b', label: '指揮者', x: cx, y: cy + 100, rotation: 0, scaleX: 1.5, scaleY: 1.5, opacity: 1, locked: false });
+      if (piano) addS('Piano', cx - 400, cy - 70, -10, piano);
     } else if (type === 'jazz') {
-      addP('Trumpet', cx - 200, cy - 80); addP('Sax', cx - 80, cy - 100);
+      // ジャズコンボ - 緩やかな配置
+      addP('Trumpet', cx - 200, cy - 80, 15);
+      addP('Sax', cx - 80, cy - 100, 5);
       if (piano) addS('Piano', cx + 150, cy - 120, 0, piano);
-      if (bass) addS('Bass', cx + 300, cy - 50, 0, bass); else addP('Bass', cx + 300, cy - 50, 0, false);
+      if (bass) addS('Bass', cx + 300, cy - 50, 0, bass); else addP('Bass', cx + 300, cy - 50, -10, false);
       n.push({ id: uuidv4(), type: 'shape', shapeType: 'circle', color: '#64748b', label: 'Drums', x: cx - 300, y: cy + 50, rotation: 0, scaleX: 2, scaleY: 2, opacity: 1, locked: false });
     } else if (type === 'brass') {
-      [{ l: 'Trumpet 1', x: -150 }, { l: 'Trumpet 2', x: -50 }, { l: 'Horn', x: 50 }, { l: 'Trombone', x: 150 }, { l: 'Tuba', x: 250 }].forEach(p => addP(p.l, cx + p.x, cy - 100));
+      // 金管五重奏 - おわん型
+      [{ l: 'Trumpet 1', a: 190 }, { l: 'Trumpet 2', a: 220 }, { l: 'Horn', a: 270 }, { l: 'Trombone', a: 320 }, { l: 'Tuba', a: 350 }].forEach(p => {
+        const rd = p.a * Math.PI / 180;
+        addP(p.l, cx + 200 * Math.cos(rd), cy - 120 + 200 * Math.sin(rd) * 0.55, p.a + 90);
+      });
     }
 
     const u = [...els, ...n]; setEls(u); pushH(u); setPanel(null); notify(`${type}を配置しました`);
@@ -245,6 +354,31 @@ export default function App() {
     else if (t === 'cv') { const v = tg.reduce((s, e) => s + e.y, 0) / tg.length; ap(e => ({ ...e, y: v })); }
     else if (t === 'dx') { const s = [...tg].sort((a, b) => a.x - b.x); const sp = (s[s.length - 1].x - s[0].x) / (s.length - 1); s.forEach((el, i) => { u = u.map(e => e.id === el.id ? { ...e, x: s[0].x + sp * i } : e); }); }
     setEls(u); pushH(u);
+  };
+
+  // 全選択
+  const selectAll = () => {
+    setSelIds(els.map(e => e.id));
+    notify(`${els.length}個のアイテムを選択しました`);
+  };
+
+  // 複製（選択中のアイテム）
+  const duplicate = () => {
+    if (!selIds.length) {
+      notify('複製するアイテムを選択してください', 'err');
+      return;
+    }
+    const n = els.filter(el => selIds.includes(el.id)).map(el => ({
+      ...el,
+      id: uuidv4(),
+      x: el.x + 30,
+      y: el.y + 30
+    }));
+    const u = [...els, ...n];
+    setEls(u);
+    pushH(u);
+    setSelIds(n.map(e => e.id));
+    notify(`${n.length}個のアイテムを複製しました`);
   };
 
   // API
@@ -271,40 +405,220 @@ export default function App() {
 
   const share = async () => { const ok = await save(true); if (ok) { await navigator.clipboard.writeText(`${location.origin}${location.pathname}?id=${pid}`); notify('共有リンクをコピーしました'); } else notify('保存失敗', 'err'); };
 
-  const reset = () => { if (!confirm('すべてクリアしますか？')) return; setEls([]); setBg(null); setBgOp(0.4); setSelIds([]); setHist([[]]); setHIdx(0); notify('リセット完了'); };
+  const reset = () => {
+    if (!confirm('すべてクリアしますか？\n※この操作は取り消せません')) return;
+    setEls([]);
+    setBg(null);
+    setBgOp(0.4);
+    setBgColor('#ffffff');
+    setSelIds([]);
+    setHist([[]]);
+    setHIdx(0);
+    setPanel(null);
+    notify('リセット完了');
+  };
 
   const importFile = async (e) => {
-    const f = e.target.files?.[0]; if (!f) return;
-    if (f.size > 15e6) { notify('15MB制限超過', 'err'); e.target.value = ''; return; }
-    const isPdf = f.type === 'application/pdf' || f.name.endsWith('.pdf');
-    const isImg = f.type.startsWith('image/') || /\.(jpe?g|png|gif|bmp|webp)$/i.test(f.name);
-    if (!isPdf && !isImg) { notify('画像/PDFのみ', 'err'); e.target.value = ''; return; }
+    const f = e.target.files?.[0];
+    if (!f) return;
+
+    // エラー処理強化：ファイルサイズチェック
+    if (f.size > 15e6) {
+      notify('ファイルサイズが15MBを超えています', 'err');
+      e.target.value = '';
+      return;
+    }
+
+    const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+    const isImg = f.type.startsWith('image/') || /\.(jpe?g|png|gif|bmp|webp)$/i.test(f.name.toLowerCase());
+
+    if (!isPdf && !isImg) {
+      notify('画像ファイル（JPEG, PNG, GIF等）またはPDFのみ対応しています', 'err');
+      e.target.value = '';
+      return;
+    }
+
     setBusy(true);
-    try { const u = isPdf ? await pdf2img(f) : await compressImg(f, 1800); setBg(u); setBgOp(0.4); notify('下絵を読み込みました'); }
-    catch (err) { notify(`読込失敗: ${err.message}`, 'err'); }
-    finally { setBusy(false); e.target.value = ''; }
+    try {
+      let u;
+      if (isPdf) {
+        try {
+          u = await pdf2img(f);
+        } catch (pdfErr) {
+          console.error('PDF読み込みエラー:', pdfErr);
+          notify('PDF読み込みに失敗しました。別の形式で保存してお試しください。', 'err');
+          e.target.value = '';
+          setBusy(false);
+          return;
+        }
+      } else {
+        try {
+          u = await compressImg(f, 1800);
+        } catch (imgErr) {
+          console.error('画像読み込みエラー:', imgErr);
+          notify('画像読み込みに失敗しました。別の形式で保存してお試しください。', 'err');
+          e.target.value = '';
+          setBusy(false);
+          return;
+        }
+      }
+
+      if (u) {
+        setBg(u);
+        setBgOp(0.4);
+        notify('下絵を読み込みました');
+      } else {
+        notify('ファイル読み込みに失敗しました', 'err');
+      }
+    } catch (err) {
+      console.error('読み込みエラー:', err);
+      notify('ファイル読み込み中にエラーが発生しました', 'err');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
   };
 
   const exportAs = async (type) => {
-    await save(true); setPanel(null); setSelIds([]);
+    await save(true);
+    setPanel(null);
+    setSelIds([]);
+
     setTimeout(() => {
       const s = stageRef.current;
       const du = s.toDataURL({ pixelRatio: 2, mimeType: type === 'JPG' ? 'image/jpeg' : 'image/png', quality: 1 });
+
       if (type === 'PPTX') {
-        const p = new PptxGenJS(); const sl = p.addSlide(); sl.addShape(p.ShapeType.rect, { x: 0, y: 0, w: 11.69, h: 8.27, fill: 'FFFFFF' }); sl.addText(pname, { x: 0.5, y: 0.2, fontSize: 18 });
-        const px = 0.010416;
-        els.forEach(el => { const w = (el.type === 'image' ? 50 : 100) * (el.scaleX || 1) * px, h = (el.type === 'image' ? 50 : 30) * (el.scaleY || 1) * px, x = el.x * px - w / 2, y = el.y * px - h / 2;
-          if (el.type === 'image') { sl.addImage({ path: el.src, x, y, w, h, rotate: el.rotation || 0 }); if (el.label) sl.addText(el.label, { x, y: y + h, w, fontSize: 10, align: 'center', color: '0000FF' }); }
-          else sl.addText(el.text || el.label || '', { x, y, w, h, fontSize: 12, rotate: el.rotation || 0 });
-        });
-        p.writeFile({ fileName: `${pname}.pptx` });
-      } else if (type === 'PDF') { const d = new jsPDF('l', 'px', [A4_W, A4_H]); d.addImage(du, 'PNG', 0, 0, A4_W, A4_H); d.save(`${pname}.pdf`); }
-      else if (type === 'JPG') { const a = document.createElement('a'); a.download = `${pname}.jpg`; a.href = du; a.click(); }
-      else if (type === 'EXCEL') {
-        const c = els.reduce((a, e) => { const k = e.label || e.text || 'アイテム'; a[k] = (a[k] || 0) + 1; return a; }, {});
-        const ws = XLSX.utils.json_to_sheet(Object.entries(c).map(([k, v]) => ({ '品目': k, '数量': v }))); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'List'); XLSX.writeFile(wb, `${pname}_list.xlsx`);
+        try {
+          const p = new PptxGenJS();
+          const sl = p.addSlide();
+
+          // A4サイズに合わせた背景（A4横: 11.69 x 8.27インチ）
+          sl.background = { color: bgColor.replace('#', '') };
+
+          // 背景画像がある場合
+          if (bg) {
+            sl.addImage({ data: bg, x: 0, y: 0, w: 11.69, h: 8.27 });
+          }
+
+          // ピクセルからインチへの正確な変換（1189px = 11.69inch）
+          const pxToInch = 11.69 / A4_W;
+
+          els.forEach(el => {
+            try {
+              // 要素の実際のサイズを取得
+              const baseW = el.type === 'image' ? 80 : 100;
+              const baseH = el.type === 'image' ? 80 : 30;
+              const scaleX = el.scaleX || 1;
+              const scaleY = el.scaleY || 1;
+
+              // インチ単位でのサイズ
+              const w = baseW * scaleX * pxToInch;
+              const h = baseH * scaleY * pxToInch;
+
+              // 中心座標からPowerPointの左上座標に変換
+              const x = (el.x * pxToInch) - (w / 2);
+              const y = (el.y * pxToInch) - (h / 2);
+
+              if (el.type === 'image') {
+                sl.addImage({
+                  path: el.src,
+                  x: Math.max(0, x),
+                  y: Math.max(0, y),
+                  w: w,
+                  h: h,
+                  rotate: el.rotation || 0
+                });
+                if (el.label) {
+                  sl.addText(el.label, {
+                    x: Math.max(0, x),
+                    y: Math.max(0, y - 0.15),
+                    w: w,
+                    h: 0.15,
+                    fontSize: 9,
+                    bold: true,
+                    align: 'center',
+                    color: (el.labelColor || '#000000').replace('#', ''),
+                    fill: { color: 'FFFFFF', transparency: 15 }
+                  });
+                }
+              } else if (el.type === 'text') {
+                sl.addText(el.text || '', {
+                  x: Math.max(0, x),
+                  y: Math.max(0, y),
+                  w: w,
+                  h: h,
+                  fontSize: (el.fontSize || 24) * 0.75,
+                  color: (el.color || '#000000').replace('#', ''),
+                  rotate: el.rotation || 0,
+                  align: 'center',
+                  valign: 'middle'
+                });
+              } else if (el.type === 'shape') {
+                sl.addText(el.label || '', {
+                  x: Math.max(0, x),
+                  y: Math.max(0, y),
+                  w: w,
+                  h: h,
+                  fontSize: 10,
+                  bold: true,
+                  color: 'FFFFFF',
+                  fill: { color: (el.color || '#64748b').replace('#', '') },
+                  align: 'center',
+                  valign: 'middle'
+                });
+              }
+            } catch (err) {
+              console.error('PPTX要素追加エラー:', err, el);
+            }
+          });
+
+          p.writeFile({ fileName: `${pname}.pptx` });
+          notify('PowerPointファイルを出力しました');
+        } catch (err) {
+          console.error('PPTX出力エラー:', err);
+          notify('PowerPoint出力に失敗しました', 'err');
+        }
+      } else if (type === 'PDF') {
+        try {
+          const d = new jsPDF('l', 'px', [A4_W, A4_H]);
+          d.addImage(du, 'PNG', 0, 0, A4_W, A4_H);
+          d.save(`${pname}.pdf`);
+          notify('PDFファイルを出力しました');
+        } catch (err) {
+          console.error('PDF出力エラー:', err);
+          notify('PDF出力に失敗しました', 'err');
+        }
+      } else if (type === 'JPG') {
+        try {
+          const a = document.createElement('a');
+          a.download = `${pname}.jpg`;
+          a.href = du;
+          a.click();
+          notify('JPEG画像を出力しました');
+        } catch (err) {
+          console.error('JPG出力エラー:', err);
+          notify('JPEG出力に失敗しました', 'err');
+        }
+      } else if (type === 'EXCEL') {
+        try {
+          const c = els.reduce((a, e) => {
+            const k = e.label || e.text || 'アイテム';
+            a[k] = (a[k] || 0) + 1;
+            return a;
+          }, {});
+          const ws = XLSX.utils.json_to_sheet(
+            Object.entries(c).map(([k, v]) => ({ '品目': k, '数量': v }))
+          );
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'List');
+          XLSX.writeFile(wb, `${pname}_list.xlsx`);
+          notify('Excel備品リストを出力しました');
+        } catch (err) {
+          console.error('Excel出力エラー:', err);
+          notify('Excel出力に失敗しました', 'err');
+        }
       }
-      notify(`${type}を出力しました`);
     }, 150);
   };
 
@@ -319,6 +633,8 @@ export default function App() {
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
       if (e.key === 'Delete' || e.key === 'Backspace') del();
       if (e.ctrlKey || e.metaKey) {
+        if (e.key === 'a') { e.preventDefault(); selectAll(); }
+        if (e.key === 'd') { e.preventDefault(); duplicate(); }
         if (e.key === 'c') setClip(els.filter(el => selIds.includes(el.id)));
         if (e.key === 'v' && clip.length) { const n = clip.map(el => ({ ...el, id: uuidv4(), x: el.x + 20, y: el.y + 20 })); const u = [...els, ...n]; setEls(u); pushH(u); setSelIds(n.map(e => e.id)); }
         if (e.key === 'z') undo(); if (e.key === 'y') redo();
@@ -439,7 +755,7 @@ export default function App() {
           <div className="canvas-frame" style={{ transform: `scale(${zoom})`, width: A4_W, height: A4_H }}>
             <Stage width={A4_W} height={A4_H} ref={stageRef} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onTouchStart={onDown} onTouchMove={onMove} onTouchEnd={onUp}>
               <Layer>
-                <Rect x={0} y={0} width={A4_W} height={A4_H} fill="white" listening={false} />
+                <Rect x={0} y={0} width={A4_W} height={A4_H} fill={bgColor} listening={false} />
                 {bg && <BgLayer src={bg} opacity={bgOp} />}
                 <GridLayer />
                 {els.map(el => <El key={el.id} d={el} sel={selIds.includes(el.id)} onSel={() => setSelIds(p => p.includes(el.id) ? p : [el.id])} onChange={upd} onEdit={handleEdit} />)}
@@ -449,24 +765,40 @@ export default function App() {
             </Stage>
           </div>
 
-          {/* 背景スライダー */}
-          {bg && (
-            <div className="bg-ctrl">
-              <span>背景 {Math.round(bgOp * 100)}%</span>
-              <input type="range" min="0" max="100" value={bgOp * 100} onChange={e => setBgOp(e.target.value / 100)} />
-              <button onClick={() => setBg(null)} title="背景削除">✕</button>
+          {/* 背景コントロール */}
+          <div className="bg-ctrl-wrap">
+            {bg && (
+              <div className="bg-ctrl">
+                <span>下絵 {Math.round(bgOp * 100)}%</span>
+                <input type="range" min="0" max="100" value={bgOp * 100} onChange={e => setBgOp(e.target.value / 100)} />
+                <button onClick={() => setBg(null)} title="下絵削除">✕</button>
+              </div>
+            )}
+            <div className="bg-ctrl bg-color-ctrl">
+              <span>背景色</span>
+              <input
+                type="color"
+                value={bgColor}
+                onChange={e => setBgColor(e.target.value)}
+                title="背景色を変更"
+                className="color-picker"
+              />
+              {bgColor !== '#ffffff' && (
+                <button onClick={() => setBgColor('#ffffff')} title="白に戻す">↻</button>
+              )}
             </div>
-          )}
+          </div>
 
           {/* 選択ツール */}
           {selIds.length > 0 && (
             <div className="sel-bar">
               <span className="sel-n">{selIds.length}個</span>
-              <button onClick={() => rot(45)} title="回転">↻</button>
-              <button onClick={() => align('ch')} title="水平中央">⇔</button>
-              <button onClick={() => align('cv')} title="垂直中央">⇕</button>
-              <button onClick={() => align('dx')} title="等間隔">|||</button>
-              <button onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? { ...e, locked: !e.locked } : e))} title="ロック">🔒</button>
+              <button onClick={duplicate} title="複製">⊕</button>
+              <button onClick={() => rot(45)} title="45°回転">↻</button>
+              <button onClick={() => align('ch')} title="水平中央揃え">⇔</button>
+              <button onClick={() => align('cv')} title="垂直中央揃え">⇕</button>
+              <button onClick={() => align('dx')} title="等間隔配置">|||</button>
+              <button onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? { ...e, locked: !e.locked } : e))} title="ロック切替">🔒</button>
               <button className="sel-del" onClick={del} title="削除">🗑</button>
             </div>
           )}
@@ -642,37 +974,86 @@ export default function App() {
       {panel === 'help' && (
         <div className="modal-bg" onClick={e => e.target === e.currentTarget && setPanel(null)}>
           <div className="modal modal-lg">
-            <h3>🎵 使い方ガイド</h3>
+            <h3>🎵 Orchestra Layout Master - 使い方ガイド</h3>
             <div className="help">
               <section>
-                <h4>基本操作</h4>
+                <h4>📱 基本操作</h4>
                 <ul>
-                  <li><b>追加:</b> サイドバー or ボトムの「追加」からアイテムをタップ</li>
-                  <li><b>移動:</b> ドラッグ＆ドロップ（モバイルは方向パッド使用可）</li>
-                  <li><b>編集:</b> ダブルタップでラベル編集</li>
-                  <li><b>削除:</b> 選択後、Deleteキーまたは削除ボタン</li>
-                  <li><b>範囲選択:</b> キャンバス上でドラッグ</li>
+                  <li><b>アイテム追加:</b> 左サイドバー（PC）またはボトムナビの「追加」から楽器・椅子・譜面台などを選択</li>
+                  <li><b>移動:</b> アイテムをドラッグ＆ドロップ（モバイルは選択後、方向パッド使用）</li>
+                  <li><b>回転・拡大:</b> アイテム選択後、四隅のハンドルをドラッグ</li>
+                  <li><b>ラベル編集:</b> アイテムをダブルクリック/ダブルタップ</li>
+                  <li><b>削除:</b> アイテム選択後、Deleteキーまたは削除ボタン</li>
+                  <li><b>複数選択:</b> キャンバス上でドラッグして範囲選択、またはCtrl+Aで全選択</li>
                 </ul>
               </section>
               <section>
-                <h4>ショートカット</h4>
+                <h4>⌨️ ショートカットキー</h4>
                 <div className="sc-grid">
+                  <span><kbd>Ctrl+A</kbd> 全選択</span><span><kbd>Ctrl+D</kbd> 複製</span>
                   <span><kbd>Ctrl+C</kbd> コピー</span><span><kbd>Ctrl+V</kbd> ペースト</span>
-                  <span><kbd>Ctrl+Z</kbd> 戻す</span><span><kbd>Ctrl+Y</kbd> やり直し</span>
+                  <span><kbd>Ctrl+Z</kbd> 元に戻す</span><span><kbd>Ctrl+Y</kbd> やり直し</span>
                   <span><kbd>Ctrl+S</kbd> 保存</span><span><kbd>Delete</kbd> 削除</span>
-                  <span><kbd>矢印</kbd> 1px移動</span><span><kbd>Shift+矢印</kbd> 10px</span>
+                  <span><kbd>矢印</kbd> 1px移動</span><span><kbd>Shift+矢印</kbd> 10px移動</span>
                 </div>
               </section>
               <section>
-                <h4>プリセット</h4>
-                <p>「配置」メニューから典型的な楽器配置を自動生成。椅子と譜面台が正確に配置されます。</p>
+                <h4>🎻 プリセット配置</h4>
+                <p>
+                  「配置」メニューから典型的な楽器配置を自動生成できます。<br/>
+                  <b>弦楽四重奏</b>、<b>オーケストラ（2管編成）</b>、<b>ビッグバンド</b>、<b>合唱</b>など、
+                  椅子と譜面台がおわん型に正確に配置されます。配置後、個別に調整も可能です。
+                </p>
               </section>
               <section>
-                <h4>出力</h4>
-                <p>PowerPoint / PDF / JPEG / Excel(備品リスト)の4形式に対応。</p>
+                <h4>🖼️ 下絵読み込み</h4>
+                <p>
+                  ホールの平面図などをPDFまたは画像ファイル（JPEG, PNG等）で読み込めます。<br/>
+                  左サイドバーの「下絵読込」から選択してください。透明度は画面下のスライダーで調整できます。
+                </p>
+              </section>
+              <section>
+                <h4>🎨 背景色・テキスト色</h4>
+                <p>
+                  画面左下のカラーピッカーで背景色を変更できます。<br/>
+                  テキストのデフォルト色は黒で、背景が白でも見やすくなっています。
+                </p>
+              </section>
+              <section>
+                <h4>💾 保存と共有</h4>
+                <p>
+                  「保存」ボタンでプロジェクトを保存すると、IDが発行されます。<br/>
+                  「共有」ボタンでリンクをコピーし、他の人と共有できます。<br/>
+                  <b>※3分ごとに自動保存されます</b>
+                </p>
+              </section>
+              <section>
+                <h4>📤 出力形式</h4>
+                <ul>
+                  <li><b>PowerPoint (PPTX):</b> 編集可能な形式で出力。配置図をプレゼンに活用</li>
+                  <li><b>PDF:</b> 印刷用の高品質PDF</li>
+                  <li><b>JPEG:</b> 画像として保存</li>
+                  <li><b>Excel:</b> 使用した楽器・備品の集計リストを出力</li>
+                </ul>
+              </section>
+              <section>
+                <h4>🛠️ 便利機能</h4>
+                <ul>
+                  <li><b>スナップ:</b> グリッドに吸着して整列</li>
+                  <li><b>整列ツール:</b> 複数選択後、水平・垂直中央揃え、等間隔配置が可能</li>
+                  <li><b>ロック:</b> アイテムをロックして誤操作を防止</li>
+                  <li><b>備品集計:</b> 使用アイテムの数を自動集計</li>
+                </ul>
+              </section>
+              <section>
+                <h4>📱 モバイル・タブレット対応</h4>
+                <p>
+                  スマートフォン、タブレット、PCのすべてのデバイスで快適に操作できます。<br/>
+                  モバイルでは画面下のナビゲーションと方向パッドを活用してください。
+                </p>
               </section>
             </div>
-            <button className="modal-ok" onClick={() => setPanel(null)}>OK</button>
+            <button className="modal-ok" onClick={() => setPanel(null)}>閉じる</button>
           </div>
         </div>
       )}
