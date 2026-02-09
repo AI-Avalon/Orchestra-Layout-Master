@@ -15,9 +15,6 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 const A4_W = 1189, A4_H = 841, GRID = 50, SVG_BASE = '/svg', MAX_HIST = 30;
 
 /* ═══ ユーティリティ ═══ */
-const fetchT = (url, opts = {}, ms = 10000) =>
-  Promise.race([fetch(url, opts), new Promise((_, r) => setTimeout(() => r(new Error('Timeout')), ms))]);
-
 const compressImg = (file, maxW = 1500) => new Promise((ok, ng) => {
   const rd = new FileReader();
   rd.onload = e => {
@@ -54,6 +51,28 @@ const parseManifest = (m) => {
   return { folders, flat };
 };
 
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/* ═══ SVGアイコン ═══ */
+const I = {
+  copy: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>,
+  rot: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.5 2v6h-6"/><path d="M21.34 13.72A10 10 0 112.18 8.91"/><path d="M21.5 8L15.03 2.5"/></svg>,
+  alignH: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg>,
+  alignV: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="8 8 12 4 16 8"/><polyline points="8 16 12 20 16 16"/></svg>,
+  dist: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="1" y="6" width="4" height="12" rx="1"/><rect x="10" y="6" width="4" height="12" rx="1"/><rect x="19" y="6" width="4" height="12" rx="1"/></svg>,
+  lock: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>,
+  trash: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>,
+  grid: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>,
+  clip: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>,
+  id: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>,
+  items: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>,
+};
+
 /* ═══ Konvaサブコンポーネント ═══ */
 const BgLayer = React.memo(({ src, opacity }) => {
   const [img] = useImage(src);
@@ -81,11 +100,11 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true }) 
     if (r >= 1) { w = 80; h = 80 / r; } else { h = 80; w = 80 * r; }
   }
   const shapes = {
-    rect: <Rect width={80} height={60} fill={d.color || '#6366f1'} opacity={0.8} cornerRadius={4} offsetX={40} offsetY={30} />,
-    circle: <Circle radius={30} fill={d.color || '#6366f1'} opacity={0.8} />,
-    star: <Star numPoints={5} innerRadius={15} outerRadius={30} fill={d.color || '#6366f1'} opacity={0.8} />,
-    arrow: <Arrow points={[-30, 0, 30, 0]} pointerLength={10} pointerWidth={10} stroke={d.color || '#6366f1'} strokeWidth={5} />,
-    line: <Line points={[-40, 0, 40, 0]} stroke={d.color || '#6366f1'} strokeWidth={5} lineCap="round" />,
+    rect: <Rect width={80} height={60} fill={d.color || '#5b5fc7'} opacity={0.8} cornerRadius={4} offsetX={40} offsetY={30} />,
+    circle: <Circle radius={30} fill={d.color || '#5b5fc7'} opacity={0.8} />,
+    star: <Star numPoints={5} innerRadius={15} outerRadius={30} fill={d.color || '#5b5fc7'} opacity={0.8} />,
+    arrow: <Arrow points={[-30, 0, 30, 0]} pointerLength={10} pointerWidth={10} stroke={d.color || '#5b5fc7'} strokeWidth={5} />,
+    line: <Line points={[-40, 0, 40, 0]} stroke={d.color || '#5b5fc7'} strokeWidth={5} lineCap="round" />,
   };
   const labelRot = -(d.rotation || 0);
   return (
@@ -119,7 +138,6 @@ const El = React.memo(({ d, sel, onSel, onChange, onEdit, showLabelBg = true }) 
 
 /* ═══ メインアプリ ═══ */
 export default function App() {
-  /* --- State --- */
   const [els, setEls] = useState([]);
   const [hist, setHist] = useState([[]]);
   const [hIdx, setHIdx] = useState(0);
@@ -147,6 +165,8 @@ export default function App() {
   const [openF, setOpenF] = useState({});
   const [counter, setCounter] = useState(false);
   const [manifest, setManifest] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  const [localProjects, setLocalProjects] = useState([]);
 
   const ghToken = import.meta.env.VITE_GITHUB_TOKEN || '';
   const ghOwner = import.meta.env.VITE_GITHUB_OWNER || '';
@@ -164,14 +184,17 @@ export default function App() {
     fetch(`${SVG_BASE}/manifest.json`).then(r => r.json()).then(setManifest).catch(console.error);
     const urlId = new URLSearchParams(location.search).get('id');
     if (urlId) loadProj(urlId);
-    if (!localStorage.getItem('olm-v2')) { setTimeout(() => setPanel('help'), 600); localStorage.setItem('olm-v2', '1'); }
+    if (!localStorage.getItem('olm-v3')) { setTimeout(() => setPanel('help'), 600); localStorage.setItem('olm-v3', '1'); }
   }, []);
 
   /* --- オートセーブ(3分) --- */
   useEffect(() => {
-    const iv = setInterval(() => { if (els.length > 0) save(true); }, 180000);
+    const iv = setInterval(() => { if (els.length > 0 && dirty) save(true); }, 180000);
     return () => clearInterval(iv);
-  }, [els]);
+  }, [els, dirty]);
+
+  /* --- dirty tracking --- */
+  useEffect(() => { setDirty(true); }, [els, bg, bgOp, bgColor, pname]);
 
   /* --- ズーム計算 --- */
   useEffect(() => {
@@ -196,14 +219,13 @@ export default function App() {
     tr.getLayer()?.batchDraw();
   }, [selIds, els]);
 
-  /* --- Toast --- */
   const notify = useCallback((text, type = 'ok') => {
     clearTimeout(tRef.current);
     setToast({ text, type });
     tRef.current = setTimeout(() => setToast(null), 3000);
   }, []);
 
-  /* --- 履歴 (refベースでstale closure回避) --- */
+  /* --- 履歴 --- */
   useEffect(() => { histRef.current = { hist, hIdx }; }, [hist, hIdx]);
 
   const pushH = useCallback((newEls) => {
@@ -224,7 +246,6 @@ export default function App() {
     if (idx < h.length - 1) { setHIdx(idx + 1); setEls(structuredClone(h[idx + 1])); }
   }, []);
 
-  /* --- アセット検索 --- */
   const findA = useCallback((kws) => {
     if (!allAssets?.length) return null;
     for (const k of kws) { const m = allAssets.find(a => a.name === k); if (m) return m.src; }
@@ -343,13 +364,9 @@ export default function App() {
     const u = [...els, ...n]; setEls(u); pushH(u); setSelIds(n.map(e => e.id)); notify(`${n.length}個複製`);
   }, [els, selIds, pushH, notify]);
 
-  /* --- 選択ハンドラ(Ctrl+Click対応) --- */
   const handleSel = useCallback((id, additive) => {
-    if (additive) {
-      setSelIds(p => p.includes(id) ? p.filter(i => i !== id) : [...p, id]);
-    } else {
-      setSelIds([id]);
-    }
+    if (additive) setSelIds(p => p.includes(id) ? p.filter(i => i !== id) : [...p, id]);
+    else setSelIds([id]);
   }, []);
 
   /* --- 保存/読込 --- */
@@ -385,6 +402,10 @@ export default function App() {
     } catch { return false; }
   };
 
+  const refreshLocalProjects = useCallback(() => {
+    try { setLocalProjects(JSON.parse(localStorage.getItem('olm-projects-list') || '[]')); } catch { setLocalProjects([]); }
+  }, []);
+
   const save = useCallback(async (silent = false) => {
     if (!silent) setBusy(true);
     try {
@@ -392,7 +413,7 @@ export default function App() {
       let ok = false;
       if (ghEnabled) { ok = await saveToGitHub(data); if (ok) saveLocal(data); }
       else ok = saveLocal(data);
-      if (ok) { history.replaceState({}, '', `?id=${pid}`); if (!silent) notify(`保存完了 ID: ${pid.slice(0, 8)}…`); }
+      if (ok) { setDirty(false); history.replaceState({}, '', `?id=${pid}`); if (!silent) notify('保存しました'); }
       else if (!silent) notify('保存失敗', 'err');
       return ok;
     } catch { if (!silent) notify('保存失敗', 'err'); return false; }
@@ -413,7 +434,7 @@ export default function App() {
       if (!d) { try { const s = localStorage.getItem(`olm-project-${id}`); if (s) d = JSON.parse(s); } catch {} }
       if (!d) { notify('見つかりません', 'err'); setBusy(false); return; }
       setEls(d.elements || []); setBg(d.bgImage || null); setBgOp(d.bgOpacity ?? 0.4); setBgColor(d.bgColor || '#ffffff');
-      setPname(d.name || '無題'); setPid(id); setHist([d.elements || []]); setHIdx(0);
+      setPname(d.name || '無題'); setPid(id); setHist([d.elements || []]); setHIdx(0); setDirty(false);
       if (d.settings) { setShowLabelBg(d.settings.showLabelBg ?? true); setSnap(d.settings.snap ?? false); }
       setPanel(null); localStorage.setItem('olm-current-project-id', id); notify('読み込み完了');
     } catch { notify('読込エラー', 'err'); }
@@ -432,7 +453,7 @@ export default function App() {
     if (els.length > 0 && !confirm('現在のプロジェクトは保存されていますか？\n新規作成します。')) return;
     const id = uuidv4();
     setPid(id); setPname('無題のプロジェクト'); setEls([]); setBg(null); setBgOp(0.4); setBgColor('#ffffff');
-    setSelIds([]); setHist([[]]); setHIdx(0); localStorage.setItem('olm-current-project-id', id);
+    setSelIds([]); setHist([[]]); setHIdx(0); setDirty(false); localStorage.setItem('olm-current-project-id', id);
     history.replaceState({}, '', `?id=${id}`); notify('新規作成');
   }, [els, notify]);
 
@@ -493,20 +514,18 @@ export default function App() {
     }, 200);
   }, [save, els, bg, bgColor, pname, notify]);
 
-  /* --- キャンバスイベント(範囲選択+タッチ問題修正) --- */
+  /* --- キャンバスイベント --- */
   const onStageDown = useCallback((e) => {
     if (e.target !== e.target.getStage()) return;
     setSelIds([]);
     const p = e.target.getStage().getPointerPosition();
     if (p) { setSelBox({ x1: p.x, y1: p.y, x2: p.x, y2: p.y }); setIsSelecting(true); }
   }, []);
-
   const onStageMove = useCallback((e) => {
     if (!selBox || !isSelecting) return;
     const p = e.target.getStage().getPointerPosition();
     if (p) setSelBox(b => b ? { ...b, x2: p.x, y2: p.y } : null);
   }, [selBox, isSelecting]);
-
   const onStageUp = useCallback(() => {
     setIsSelecting(false);
     if (!selBox) return;
@@ -561,10 +580,13 @@ export default function App() {
     return Object.entries(assets).reduce((a, [f, it]) => { const fi = it.filter(i => i.name.toLowerCase().includes(lq) || f.toLowerCase().includes(lq)); if (fi.length) a[f] = fi; return a; }, {});
   }, [assets, q]);
 
-  /* --- D-pad移動 --- */
   const dMove = useCallback((dx, dy) => {
     setEls(p => p.map(el => selIds.includes(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el));
   }, [selIds]);
+
+  const copyId = useCallback(() => {
+    navigator.clipboard?.writeText(pid).then(() => notify('IDをコピーしました')).catch(() => prompt('プロジェクトID:', pid));
+  }, [pid, notify]);
 
   /* ═══ RENDER ═══ */
   return (
@@ -573,26 +595,27 @@ export default function App() {
       <header className="olm-hdr">
         <div className="hdr-l">
           <div className="logo" onClick={() => setPanel(null)}>
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="8" height="8" rx="2" fill="#6366f1"/><rect x="14" y="2" width="8" height="8" rx="2" fill="#a5b4fc"/><rect x="2" y="14" width="8" height="8" rx="2" fill="#a5b4fc"/><rect x="14" y="14" width="8" height="8" rx="2" fill="#6366f1"/></svg>
+            <span className="logo-mark"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="9" height="9" rx="2.5" fill="#5b5fc7"/><rect x="13" y="2" width="9" height="9" rx="2.5" fill="#a5b4fc" opacity=".6"/><rect x="2" y="13" width="9" height="9" rx="2.5" fill="#a5b4fc" opacity=".6"/><rect x="13" y="13" width="9" height="9" rx="2.5" fill="#5b5fc7"/></svg></span>
+            <span className="logo-text">OLM</span>
           </div>
+          <div className={`save-dot ${dirty ? 'unsaved' : 'saved'}`} title={dirty ? '未保存の変更' : '保存済み'} />
           <input value={pname} onChange={e => setPname(e.target.value)} className="pname" placeholder="プロジェクト名" />
         </div>
         <div className="hdr-r">
-          <button className="hbtn" onClick={newProject} title="新規">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          </button>
-          <button className="hbtn" onClick={undo} title="戻す"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13"/></svg></button>
-          <button className="hbtn" onClick={redo} title="やり直し"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 019-9 9 9 0 016 2.3L21 13"/></svg></button>
-          <button className="hbtn" onClick={share} title="共有"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+          <button className="hbtn" onClick={newProject} title="新規"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button>
+          <button className="hbtn" onClick={undo} title="元に戻す (Ctrl+Z)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13"/></svg></button>
+          <button className="hbtn" onClick={redo} title="やり直し (Ctrl+Y)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 019-9 9 9 0 016 2.3L21 13"/></svg></button>
+          <div className="hdr-sep" />
+          <button className="hbtn" onClick={share} title="共有リンク"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
           <button className="hbtn hbtn-save" onClick={() => save()}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
             <span className="save-label">保存</span>
           </button>
         </div>
       </header>
 
       <div className="olm-body">
-        {/* ── 左サイドバー(PC) ── */}
+        {/* ── 左サイドバー ── */}
         <aside className="sb">
           <div className="sb-search">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -601,22 +624,22 @@ export default function App() {
           </div>
           <div className="sb-tools">
             <button onClick={() => { const t = prompt('テキスト:'); if (t) add({ type: 'text', text: t }); }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
             </button>
             <button onClick={() => add({ type: 'shape', shapeType: 'rect', color: '#64748b' })}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
             </button>
             <button onClick={() => add({ type: 'shape', shapeType: 'circle', color: '#64748b' })}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>
             </button>
             <button className={panel === 'presets' ? 'active' : ''} onClick={() => setPanel(panel === 'presets' ? null : 'presets')}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
             </button>
           </div>
           {panel === 'presets' && (
             <div className="sb-presets">
               <h4>プリセット配置</h4>
-              {[['quartet','🎻','弦楽四重奏'],['orchestra','🎻','オーケストラ(2管)'],['chamber','🎵','木管五重奏'],['brass','🎺','金管五重奏'],['bigband','🎷','ビッグバンド'],['jazz','🎷','ジャズコンボ'],['choir','🎤','合唱(4部混声)']].map(([t,i,l]) => (
+              {[['quartet','🎻','弦楽四重奏'],['orchestra','🎼','オーケストラ(2管)'],['chamber','🎵','木管五重奏'],['brass','🎺','金管五重奏'],['bigband','🎷','ビッグバンド'],['jazz','🎹','ジャズコンボ'],['choir','🎤','合唱(4部混声)']].map(([t,i,l]) => (
                 <button key={t} onClick={() => preset(t)} className="sb-preset-btn"><span>{i}</span>{l}</button>
               ))}
             </div>
@@ -625,7 +648,7 @@ export default function App() {
             {Object.entries(filteredA).map(([folder, items]) => (
               <div key={folder} className="folder">
                 <button className="folder-hd" onClick={() => setOpenF(p => ({...p, [folder]: !p[folder]}))}>
-                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform: openF[folder]?'rotate(90deg)':'none', transition:'transform .12s'}}><polyline points="9 18 15 12 9 6"/></svg>
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform: openF[folder]?'rotate(90deg)':'none', transition:'transform .15s'}}><polyline points="9 18 15 12 9 6"/></svg>
                   <span>{folder}</span><small>{items.length}</small>
                 </button>
                 {openF[folder] && (
@@ -664,7 +687,7 @@ export default function App() {
                 ))}
                 {selBox && <Rect x={Math.min(selBox.x1,selBox.x2)} y={Math.min(selBox.y1,selBox.y2)}
                   width={Math.abs(selBox.x2-selBox.x1)} height={Math.abs(selBox.y2-selBox.y1)}
-                  fill="rgba(99,102,241,.06)" stroke="#6366f1" strokeWidth={1} dash={[5,5]} listening={false} />}
+                  fill="rgba(91,95,199,.06)" stroke="#5b5fc7" strokeWidth={1} dash={[6,4]} listening={false} />}
                 <Transformer ref={trRef} boundBoxFunc={(o,n) => n.width < 5 ? o : n} />
               </Layer>
             </Stage>
@@ -686,28 +709,35 @@ export default function App() {
             </div>
           </div>
 
-          {/* 選択ツール */}
+          {/* 選択ツールバー */}
           {selIds.length > 0 && (
             <div className="sel-bar">
-              <span className="sel-n">{selIds.length}個</span>
-              <button onClick={duplicate} title="複製">⊕</button>
-              <button onClick={() => rot(45)} title="45°回転">↻</button>
-              <button onClick={() => align('ch')} title="水平中央">⇔</button>
-              <button onClick={() => align('cv')} title="垂直中央">⇕</button>
-              <button onClick={() => align('dx')} title="等間隔">⫼</button>
-              <button onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? {...e,locked:!e.locked} : e))} title="ロック">🔒</button>
-              <button className="sel-del" onClick={del} title="削除">🗑</button>
+              <span className="sel-n">{selIds.length}個選択</span>
+              <span className="sel-sep" />
+              <button className="sel-btn" onClick={duplicate} title="複製">{I.copy}</button>
+              <button className="sel-btn" onClick={() => rot(45)} title="45°回転">{I.rot}</button>
+              <span className="sel-sep" />
+              <button className="sel-btn" onClick={() => align('ch')} title="水平揃え">{I.alignH}</button>
+              <button className="sel-btn" onClick={() => align('cv')} title="垂直揃え">{I.alignV}</button>
+              <button className="sel-btn" onClick={() => align('dx')} title="等間隔">{I.dist}</button>
+              <span className="sel-sep" />
+              <button className="sel-btn" onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? {...e,locked:!e.locked} : e))} title="ロック切替">{I.lock}</button>
+              <button className="sel-btn sel-del" onClick={del} title="削除">{I.trash}</button>
             </div>
           )}
 
-          {/* ステータス */}
-          <div className="stat">
-            <button className={`stat-chip${snap?' on':''}`} onClick={() => setSnap(!snap)}>⊞ Snap</button>
-            <span className="stat-count">{els.length}</span>
-            <button className="stat-chip stat-id" onClick={() => { navigator.clipboard?.writeText(pid).then(() => notify('IDコピー')).catch(() => prompt('ID:',pid)); }} title="IDコピー">
-              🆔{pid.slice(0,8)}
+          {/* ステータスバー */}
+          <div className="stat-bar">
+            <button className={`stat-seg${snap?' on':''}`} onClick={() => setSnap(!snap)} title="グリッドスナップ">
+              {I.grid}<span>Snap</span>
             </button>
-            <button className="stat-chip" onClick={() => setCounter(!counter)}>📋</button>
+            <button className="stat-id-wrap" onClick={copyId} title="クリックでIDをコピー">
+              {I.id}<span>{pid}</span>
+              <svg className="stat-id-copy" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+            </button>
+            <button className="stat-seg" onClick={() => setCounter(!counter)} title="備品集計">
+              {I.clip}<span>{els.length}</span>
+            </button>
           </div>
 
           {/* 集計 */}
@@ -733,33 +763,33 @@ export default function App() {
           )}
         </div>
 
-        {/* ── 右サイドバー(PC) ── */}
+        {/* ── 右サイドバー ── */}
         <aside className="rsb">
-          <button onClick={() => setPanel('load')} title="読込"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
-          <button onClick={() => setPanel('export')} title="出力"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
-          <button onClick={() => setPanel('settings')} title="設定"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
+          <button data-tip="読込" onClick={() => { refreshLocalProjects(); setPanel('load'); }}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+          <button data-tip="出力" onClick={() => setPanel('export')}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+          <button data-tip="設定" onClick={() => setPanel('settings')}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
           <div className="rsb-sep" />
-          <button className="rsb-danger" onClick={reset} title="リセット"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg></button>
-          <button onClick={() => setPanel('help')} title="ヘルプ"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
+          <button className="rsb-danger" data-tip="リセット" onClick={reset}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg></button>
+          <button data-tip="ヘルプ" onClick={() => setPanel('help')}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
         </aside>
       </div>
 
       {/* ── モバイルナビ ── */}
       <nav className="mnav">
         <button className={panel==='assets'?'on':''} onClick={() => setPanel(panel==='assets'?null:'assets')}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>追加</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>追加</span>
         </button>
         <button className={panel==='presets'?'on':''} onClick={() => setPanel(panel==='presets'?null:'presets')}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>配置</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>配置</span>
         </button>
         <button className={panel==='tools'?'on':''} onClick={() => setPanel(panel==='tools'?null:'tools')}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg><span>ツール</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg><span>ツール</span>
         </button>
         <button className={panel==='export'?'on':''} onClick={() => setPanel(panel==='export'?null:'export')}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>出力</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>出力</span>
         </button>
         <button className={selIds.length?'danger':''} onClick={del}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg><span>削除</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg><span>削除</span>
         </button>
       </nav>
 
@@ -787,7 +817,7 @@ export default function App() {
                 {Object.entries(filteredA).map(([folder,items]) => (
                   <div key={folder} className="folder">
                     <button className="folder-hd" onClick={() => setOpenF(p => ({...p,[folder]:!p[folder]}))}>
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform:openF[folder]?'rotate(90deg)':'none',transition:'transform .12s'}}><polyline points="9 18 15 12 9 6"/></svg>
+                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform:openF[folder]?'rotate(90deg)':'none',transition:'transform .15s'}}><polyline points="9 18 15 12 9 6"/></svg>
                       <span>{folder}</span><small>{items.length}</small>
                     </button>
                     {openF[folder] && (
@@ -802,7 +832,7 @@ export default function App() {
               </>)}
               {panel === 'presets' && (
                 <div className="m-presets">
-                  {[['quartet','🎻','弦楽四重奏','4人の弦楽器'],['orchestra','🎻','オーケストラ(2管)','フルオーケストラ'],['chamber','🎵','木管五重奏','5人の木管'],['brass','🎺','金管五重奏','5人の金管'],['bigband','🎷','ビッグバンド','ジャズビッグバンド'],['jazz','🎷','ジャズコンボ','5人のジャズ'],['choir','🎤','合唱(4部混声)','混声4部']].map(([t,i,l,d]) => (
+                  {[['quartet','🎻','弦楽四重奏','4人の弦楽器'],['orchestra','🎼','オーケストラ(2管)','フルオーケストラ'],['chamber','🎵','木管五重奏','5人の木管'],['brass','🎺','金管五重奏','5人の金管'],['bigband','🎷','ビッグバンド','ジャズビッグバンド'],['jazz','🎹','ジャズコンボ','5人のジャズ'],['choir','🎤','合唱(4部混声)','混声4部']].map(([t,i,l,d]) => (
                     <button key={t} className="m-preset-card" onClick={() => preset(t)}>
                       <span className="m-pc-icon">{i}</span><div><strong>{l}</strong><small>{d}</small></div>
                     </button>
@@ -814,7 +844,7 @@ export default function App() {
                   <section><h4>ファイル</h4><div className="m-tg">
                     <button onClick={newProject}>📄 新規</button>
                     <button onClick={() => {save(); setPanel(null);}}>💾 保存</button>
-                    <button onClick={() => setPanel('load')}>📂 読込</button>
+                    <button onClick={() => { refreshLocalProjects(); setPanel('load'); }}>📂 読込</button>
                     <button onClick={share}>🔗 共有</button>
                   </div></section>
                   <section><h4>キャンバス</h4><div className="m-tg">
@@ -839,10 +869,10 @@ export default function App() {
       {panel === 'export' && (
         <div className="modal-bg" onClick={e => e.target===e.currentTarget && setPanel(null)}>
           <div className="modal">
-            <h3>出力形式</h3>
+            <h3>出力形式を選択</h3>
             <div className="exp-grid">
-              {[['PPTX','📊','PowerPoint'],['PDF','📄','PDF'],['JPG','🖼️','JPEG'],['EXCEL','📋','Excel']].map(([t,i,l]) => (
-                <button key={t} className="exp-card" onClick={() => exportAs(t)}><span>{i}</span><strong>{l}</strong></button>
+              {[['PPTX','📊','PowerPoint','編集可能'],['PDF','📄','PDF','印刷向き'],['JPG','🖼️','JPEG','画像保存'],['EXCEL','📋','Excel','備品リスト']].map(([t,i,l,d]) => (
+                <button key={t} className="exp-card" onClick={() => exportAs(t)}><span>{i}</span><strong>{l}</strong><small style={{fontSize:10,color:'var(--txt3)'}}>{d}</small></button>
               ))}
             </div>
             <button className="modal-cancel" onClick={() => setPanel(null)}>キャンセル</button>
@@ -853,22 +883,52 @@ export default function App() {
       {/* ── 読込モーダル ── */}
       {panel === 'load' && (
         <div className="modal-bg" onClick={e => e.target===e.currentTarget && setPanel(null)}>
-          <div className="modal">
-            <h3>プロジェクト読込</h3>
-            <p className="modal-desc">保存時のIDを入力してください</p>
-            <input id="lid" type="text" placeholder="プロジェクトID" className="modal-input" autoFocus
-              onKeyDown={e => { if(e.key==='Enter'){const id=e.target.value.trim(); if(id) loadProj(id);} }} />
+          <div className="modal modal-lg">
+            <h3>プロジェクトを開く</h3>
+
+            {/* 最近のプロジェクト */}
+            {localProjects.length > 0 && (
+              <div className="load-section">
+                <h4>📂 最近のプロジェクト</h4>
+                <div className="load-list">
+                  {localProjects.map(p => (
+                    <button key={p.id} className="load-item" onClick={() => loadProj(p.id)}>
+                      <div className="load-item-icon">{p.name?.charAt(0) || '?'}</div>
+                      <div className="load-item-info">
+                        <div className="load-item-name">{p.name || '無題'}</div>
+                        <div className="load-item-meta">
+                          <span>{fmtDate(p.timestamp)}</span>
+                          <span>{p.id.slice(0,8)}</span>
+                        </div>
+                      </div>
+                      {p.itemCount != null && <span className="load-item-count">{p.itemCount}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {localProjects.length === 0 && <p className="load-empty">保存済みプロジェクトなし</p>}
+
+            <div className="load-divider"><span>または</span></div>
+
+            {/* ID入力 */}
+            <div className="load-section">
+              <h4>🔑 IDで読込</h4>
+              <input id="lid" type="text" placeholder="プロジェクトIDを入力…" className="modal-input" style={{marginBottom:6, fontFamily:'var(--mono)', fontSize:13}}
+                onKeyDown={e => { if(e.key==='Enter'){const id=e.target.value.trim(); if(id) loadProj(id);} }} />
+            </div>
+
             <button className="modal-ok" onClick={() => {const id=document.getElementById('lid')?.value?.trim(); if(id) loadProj(id); else notify('IDを入力','err');}}>読み込む</button>
             <button className="modal-cancel" onClick={() => setPanel(null)}>キャンセル</button>
           </div>
         </div>
       )}
 
-      {/* ── ヘルプモーダル ── */}
+      {/* ── ヘルプ ── */}
       {panel === 'help' && (
         <div className="modal-bg" onClick={e => e.target===e.currentTarget && setPanel(null)}>
           <div className="modal modal-lg">
-            <h3>🎵 使い方ガイド</h3>
+            <h3>🎵 Orchestra Layout Master</h3>
             <div className="help">
               <section>
                 <h4>📱 基本操作</h4>
@@ -889,12 +949,12 @@ export default function App() {
                   <span><kbd>Ctrl+C</kbd> コピー</span><span><kbd>Ctrl+V</kbd> ペースト</span>
                   <span><kbd>Ctrl+Z</kbd> 戻す</span><span><kbd>Ctrl+Y</kbd> やり直し</span>
                   <span><kbd>Ctrl+S</kbd> 保存</span><span><kbd>Del</kbd> 削除</span>
-                  <span><kbd>矢印</kbd> 1px</span><span><kbd>Shift+矢印</kbd> 10px</span>
+                  <span><kbd>矢印</kbd> 1px移動</span><span><kbd>Shift+矢印</kbd> 10px</span>
                 </div>
               </section>
               <section><h4>🎻 プリセット</h4><p>「配置」から楽器配置を自動生成。椅子と譜面台がおわん型に配置されます。</p></section>
               <section><h4>🖼️ 下絵</h4><p>ホール平面図をPDF/画像で読込可。透明度はスライダーで調整。</p></section>
-              <section><h4>💾 保存・共有</h4><p>保存するとIDが発行されます。共有ボタンでリンクをコピー。3分ごと自動保存。</p></section>
+              <section><h4>💾 保存・共有</h4><p>保存するとIDが発行されます。共有ボタンでリンクをコピー。3分ごと自動保存。プロジェクト名の横の<b>●</b>が緑=保存済み、黄=未保存を示します。</p></section>
               <section><h4>📤 出力</h4><ul><li><b>PowerPoint:</b> 編集可能な形式</li><li><b>PDF:</b> 印刷用高品質</li><li><b>JPEG:</b> 画像保存</li><li><b>Excel:</b> 備品集計リスト</li></ul></section>
             </div>
             <button className="modal-ok" onClick={() => setPanel(null)}>閉じる</button>
@@ -902,7 +962,7 @@ export default function App() {
         </div>
       )}
 
-      {/* ── 設定モーダル ── */}
+      {/* ── 設定 ── */}
       {panel === 'settings' && (
         <div className="modal-bg" onClick={e => e.target===e.currentTarget && setPanel(null)}>
           <div className="modal modal-lg">
@@ -913,8 +973,8 @@ export default function App() {
                 <div className={`gh-status-box ${ghEnabled?'gh-enabled':'gh-disabled'}`}>
                   <p className="gh-status-icon">{ghEnabled?'✅':'⚠️'}</p>
                   <div>
-                    <p className="gh-status-title">{ghEnabled?'有効':'無効(ローカル保存)'}</p>
-                    <p className="gh-status-detail">{ghEnabled?<>リポジトリ: <code>{ghOwner}/{ghRepo}</code></>:<small>環境変数を設定して有効化</small>}</p>
+                    <p className="gh-status-title">{ghEnabled?'クラウド保存 有効':'ローカル保存のみ'}</p>
+                    <p className="gh-status-detail">{ghEnabled?<>リポジトリ: <code>{ghOwner}/{ghRepo}</code></>:<small>環境変数(VITE_GITHUB_*)を設定すると有効化</small>}</p>
                   </div>
                 </div>
               </section>
@@ -928,10 +988,10 @@ export default function App() {
               <section>
                 <h4>📋 プロジェクト情報</h4>
                 <div className="project-info">
-                  <p><b>名前:</b> {pname}</p>
-                  <p><b>ID:</b> <code>{pid}</code></p>
-                  <p><b>アイテム数:</b> {els.length}</p>
-                  <p><b>保存先:</b> {ghEnabled?`GitHub (${ghOwner}/${ghRepo})`:'ローカルストレージ'}</p>
+                  <p><b>名前</b><span>{pname}</span></p>
+                  <p><b>ID</b><code onClick={copyId} title="クリックでコピー">{pid}</code></p>
+                  <p><b>アイテム数</b><span>{els.length}</span></p>
+                  <p><b>保存先</b><span>{ghEnabled?`GitHub (${ghOwner}/${ghRepo})`:'ローカルストレージ'}</span></p>
                 </div>
               </section>
             </div>
