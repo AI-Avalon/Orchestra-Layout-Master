@@ -2,11 +2,9 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { Stage, Layer, Group, Image as KonvaImage, Text as KonvaText, Transformer, Rect, Circle, Arrow, Star, Line } from 'react-konva';
 import useImage from 'use-image';
 import { v4 as uuidv4 } from 'uuid';
-import PptxGenJS from "pptxgenjs";
-import * as XLSX from "xlsx";
-import jsPDF from "jspdf";
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { exportToPPTX, exportToExcel, exportToPDF, exportToJPEG, exportToPNG } from './utils/exporters';
 import './App.css';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -57,6 +55,17 @@ const fmtDate = (iso) => {
   const pad = n => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
+
+/* ═══ プリセット定義 ═══ */
+const PRESETS = [
+  { id: 'quartet', emoji: '🎻', name: '弦楽四重奏', desc: 'Vn1, Vn2, Va, Vc', people: '4名', category: '小編成' },
+  { id: 'chamber', emoji: '🎵', name: '木管五重奏', desc: 'Fl, Ob, Cl, Hr, Fg', people: '5名', category: '小編成' },
+  { id: 'brass', emoji: '🎺', name: '金管五重奏', desc: 'Tp×2, Hr, Tb, Tuba', people: '5名', category: '小編成' },
+  { id: 'jazz', emoji: '🎹', name: 'ジャズコンボ', desc: 'Tp, Sax, Pf, Ba, Dr', people: '5名', category: '小編成' },
+  { id: 'orchestra', emoji: '🎼', name: 'オーケストラ(2管)', desc: '弦・木管・金管・打楽器', people: '約50名', category: '大編成' },
+  { id: 'bigband', emoji: '🎷', name: 'ビッグバンド', desc: 'Sax, Tp, Tb, リズム', people: '約15名', category: '大編成' },
+  { id: 'choir', emoji: '🎤', name: '合唱(4部混声)', desc: 'S, A, T, B + Pf', people: '約30名', category: '大編成' }
+];
 
 /* ═══ SVGアイコン ═══ */
 const I = {
@@ -172,6 +181,9 @@ export default function App() {
   const [manifest, setManifest] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [localProjects, setLocalProjects] = useState([]);
+  const [presetCategory, setPresetCategory] = useState('all');
+  const [lastSaved, setLastSaved] = useState(null);
+  const [sidebarTab, setSidebarTab] = useState('assets');
 
   const [cloudProjects, setCloudProjects] = useState([]);
   const [cloudLoading, setCloudLoading] = useState(false);
@@ -447,7 +459,7 @@ export default function App() {
       const ok = await saveToCloud(data);
       saveLocal(data); // ローカルにもキャッシュとして保存
       if (ok) {
-        setDirty(false); setCloudAvailable(true);
+        setDirty(false); setCloudAvailable(true); setLastSaved(new Date());
         history.replaceState({}, '', `?id=${pid}`);
         if (!silent) notify('保存しました');
       } else {
@@ -518,33 +530,16 @@ export default function App() {
     await save(true); setPanel(null); setSelIds([]);
     setTimeout(() => {
       try {
-        const s = stageRef.current;
-        const du = s.toDataURL({ pixelRatio: 2, mimeType: type === 'JPG' ? 'image/jpeg' : 'image/png', quality: 1 });
         if (type === 'PPTX') {
-          const p = new PptxGenJS(); const sl = p.addSlide();
-          sl.background = { color: bgColor.replace('#', '') };
-          if (bg) sl.addImage({ data: bg, x: 0, y: 0, w: 11.69, h: 8.27 });
-          const px = 11.69 / A4_W;
-          els.forEach(el => {
-            try {
-              const bw = el.type === 'image' ? 80 : 100, bh = el.type === 'image' ? 80 : 30;
-              const w = bw * (el.scaleX || 1) * px, h = bh * (el.scaleY || 1) * px;
-              const x = Math.max(0, el.x * px - w / 2), y = Math.max(0, el.y * px - h / 2);
-              if (el.type === 'image') {
-                sl.addImage({ path: el.src, x, y, w, h, rotate: el.rotation || 0 });
-                if (el.label) sl.addText(el.label, { x, y: y + h, w, h: 0.15, fontSize: 9, bold: true, align: 'center', color: (el.labelColor || '000000').replace('#', '') });
-              } else sl.addText(el.text || el.label || '', { x, y, w, h, fontSize: el.type === 'text' ? (el.fontSize || 24) * 0.75 : 10, color: (el.color || '000000').replace('#', ''), rotate: el.rotation || 0, align: 'center', valign: 'middle' });
-            } catch {}
-          });
-          p.writeFile({ fileName: `${pname}.pptx` });
+          exportToPPTX(stageRef, pname, els, bg, bgColor);
         } else if (type === 'PDF') {
-          const d = new jsPDF('l', 'px', [A4_W, A4_H]); d.addImage(du, 'PNG', 0, 0, A4_W, A4_H); d.save(`${pname}.pdf`);
+          exportToPDF(stageRef, pname);
         } else if (type === 'JPG') {
-          const a = document.createElement('a'); a.download = `${pname}.jpg`; a.href = du; a.click();
+          exportToJPEG(stageRef, pname);
+        } else if (type === 'PNG') {
+          exportToPNG(stageRef, pname);
         } else if (type === 'EXCEL') {
-          const c = els.reduce((a, e) => { const k = e.label || e.text || 'アイテム'; a[k] = (a[k] || 0) + 1; return a; }, {});
-          const ws = XLSX.utils.json_to_sheet(Object.entries(c).map(([k, v]) => ({ '品目': k, '数量': v })));
-          const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'List'); XLSX.writeFile(wb, `${pname}_list.xlsx`);
+          exportToExcel(els, pname);
         }
         notify(`${type}出力完了`);
       } catch (err) { notify(`出力失敗: ${err.message}`, 'err'); }
@@ -667,7 +662,10 @@ export default function App() {
             <span className="logo-mark"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="9" height="9" rx="2.5" fill="#5b5fc7"/><rect x="13" y="2" width="9" height="9" rx="2.5" fill="#a5b4fc" opacity=".6"/><rect x="2" y="13" width="9" height="9" rx="2.5" fill="#a5b4fc" opacity=".6"/><rect x="13" y="13" width="9" height="9" rx="2.5" fill="#5b5fc7"/></svg></span>
             <span className="logo-text">OLM</span>
           </div>
-          <div className={`save-dot ${dirty ? 'unsaved' : 'saved'}`} title={dirty ? '未保存の変更' : '保存済み'} />
+          <div
+            className={`save-dot ${dirty ? 'unsaved' : 'saved'}`}
+            title={dirty ? '未保存の変更あり' : lastSaved ? `保存済み (${fmtDate(lastSaved.toISOString())})` : '保存済み'}
+          />
           <input value={pname} onChange={e => setPname(e.target.value)} className="pname" placeholder="プロジェクト名" />
         </div>
         <div className="hdr-r">
@@ -686,58 +684,85 @@ export default function App() {
       <div className="olm-body">
         {/* ── 左サイドバー ── */}
         <aside className="sb">
-          <div className="sb-search">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder="アセット検索…" />
-            {q && <button onClick={() => setQ('')} className="sb-clear">✕</button>}
-          </div>
-          <div className="sb-tools">
-            <button onClick={() => { const t = prompt('テキスト:'); if (t) add({ type: 'text', text: t }); }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          {/* サイドバータブ */}
+          <div className="sb-tabs">
+            <button className={sidebarTab === 'assets' ? 'active' : ''} onClick={() => setSidebarTab('assets')}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+              <span>アセット</span>
             </button>
-            <button onClick={() => add({ type: 'shape', shapeType: 'rect', color: '#64748b' })}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
-            </button>
-            <button onClick={() => add({ type: 'shape', shapeType: 'circle', color: '#64748b' })}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>
-            </button>
-            <button className={panel === 'presets' ? 'active' : ''} onClick={() => setPanel(panel === 'presets' ? null : 'presets')}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <button className={sidebarTab === 'presets' ? 'active' : ''} onClick={() => setSidebarTab('presets')}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              <span>プリセット</span>
             </button>
           </div>
-          {panel === 'presets' && (
-            <div className="sb-presets">
-              <h4>プリセット配置</h4>
-              {[['quartet','🎻','弦楽四重奏'],['orchestra','🎼','オーケストラ(2管)'],['chamber','🎵','木管五重奏'],['brass','🎺','金管五重奏'],['bigband','🎷','ビッグバンド'],['jazz','🎹','ジャズコンボ'],['choir','🎤','合唱(4部混声)']].map(([t,i,l]) => (
-                <button key={t} onClick={() => preset(t)} className="sb-preset-btn"><span>{i}</span>{l}</button>
+
+          {/* アセットタブ */}
+          {sidebarTab === 'assets' && (<>
+            <div className="sb-search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder="検索…" />
+              {q && <button onClick={() => setQ('')} className="sb-clear">✕</button>}
+            </div>
+            <div className="sb-tools">
+              <button onClick={() => { const t = prompt('テキスト:'); if (t) add({ type: 'text', text: t }); }} title="テキスト追加">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+              </button>
+              <button onClick={() => add({ type: 'shape', shapeType: 'rect', color: '#64748b' })} title="四角形追加">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+              </button>
+              <button onClick={() => add({ type: 'shape', shapeType: 'circle', color: '#64748b' })} title="円追加">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>
+              </button>
+            </div>
+            <div className="sb-assets">
+              {Object.entries(filteredA).map(([folder, items]) => (
+                <div key={folder} className="folder">
+                  <button className="folder-hd" onClick={() => setOpenF(p => ({...p, [folder]: !p[folder]}))}>
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform: openF[folder]?'rotate(90deg)':'none', transition:'transform .15s'}}><polyline points="9 18 15 12 9 6"/></svg>
+                    <span>{folder}</span><small>{items.length}</small>
+                  </button>
+                  {openF[folder] && (
+                    <div className="folder-grid">
+                      {items.map(it => (
+                        <button key={it.name} className="svg-btn" onClick={() => add({type:'image',src:it.src,label:it.name})}>
+                          <img src={it.src} alt={it.name} loading="lazy" />
+                          <span>{it.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
-          )}
-          <div className="sb-assets">
-            {Object.entries(filteredA).map(([folder, items]) => (
-              <div key={folder} className="folder">
-                <button className="folder-hd" onClick={() => setOpenF(p => ({...p, [folder]: !p[folder]}))}>
-                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{transform: openF[folder]?'rotate(90deg)':'none', transition:'transform .15s'}}><polyline points="9 18 15 12 9 6"/></svg>
-                  <span>{folder}</span><small>{items.length}</small>
-                </button>
-                {openF[folder] && (
-                  <div className="folder-grid">
-                    {items.map(it => (
-                      <button key={it.name} className="svg-btn" onClick={() => add({type:'image',src:it.src,label:it.name})}>
-                        <img src={it.src} alt={it.name} loading="lazy" />
-                        <span>{it.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+            <label className="sb-import">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              下絵読込 (PDF/画像)
+              <input type="file" accept="image/*,application/pdf" className="sr-only" onChange={importFile} disabled={busy} />
+            </label>
+          </>)}
+
+          {/* プリセットタブ */}
+          {sidebarTab === 'presets' && (
+            <div className="sb-presets-tab">
+              <div className="preset-category-tabs">
+                <button className={presetCategory === 'all' ? 'active' : ''} onClick={() => setPresetCategory('all')}>すべて</button>
+                <button className={presetCategory === '小編成' ? 'active' : ''} onClick={() => setPresetCategory('小編成')}>小編成</button>
+                <button className={presetCategory === '大編成' ? 'active' : ''} onClick={() => setPresetCategory('大編成')}>大編成</button>
               </div>
-            ))}
-          </div>
-          <label className="sb-import">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            下絵読込 (PDF/画像)
-            <input type="file" accept="image/*,application/pdf" className="sr-only" onChange={importFile} disabled={busy} />
-          </label>
+              <div className="preset-gallery">
+                {PRESETS.filter(p => presetCategory === 'all' || p.category === presetCategory).map(p => (
+                  <button key={p.id} onClick={() => preset(p.id)} className="preset-card">
+                    <span className="preset-emoji">{p.emoji}</span>
+                    <div className="preset-info">
+                      <strong className="preset-name">{p.name}</strong>
+                      <small className="preset-desc">{p.desc}</small>
+                      <small className="preset-people">{p.people}</small>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* ── キャンバス ── */}
@@ -784,15 +809,15 @@ export default function App() {
             <div className="sel-bar">
               <span className="sel-n">{selIds.length}個選択</span>
               <span className="sel-sep" />
-              <button className="sel-btn" onClick={duplicate} title="複製">{I.copy}</button>
+              <button className="sel-btn" onClick={duplicate} title="複製 (Ctrl+D)">{I.copy}</button>
               <button className="sel-btn" onClick={() => rot(45)} title="45°回転">{I.rot}</button>
               <span className="sel-sep" />
-              <button className="sel-btn" onClick={() => align('ch')} title="水平揃え">{I.alignH}</button>
-              <button className="sel-btn" onClick={() => align('cv')} title="垂直揃え">{I.alignV}</button>
-              <button className="sel-btn" onClick={() => align('dx')} title="等間隔">{I.dist}</button>
+              <button className="sel-btn" onClick={() => align('ch')} title="水平方向に中央揃え">{I.alignH}</button>
+              <button className="sel-btn" onClick={() => align('cv')} title="垂直方向に中央揃え">{I.alignV}</button>
+              <button className="sel-btn" onClick={() => align('dx')} title="等間隔に配置">{I.dist}</button>
               <span className="sel-sep" />
-              <button className="sel-btn" onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? {...e,locked:!e.locked} : e))} title="ロック切替">{I.lock}</button>
-              <button className="sel-btn sel-del" onClick={del} title="削除">{I.trash}</button>
+              <button className="sel-btn" onClick={() => setEls(p => p.map(e => selIds.includes(e.id) ? {...e,locked:!e.locked} : e))} title="ロック/ロック解除">{I.lock}</button>
+              <button className="sel-btn sel-del" onClick={del} title="削除 (Delete)">{I.trash}</button>
             </div>
           )}
 
@@ -902,9 +927,19 @@ export default function App() {
               </>)}
               {panel === 'presets' && (
                 <div className="m-presets">
-                  {[['quartet','🎻','弦楽四重奏','4人の弦楽器'],['orchestra','🎼','オーケストラ(2管)','フルオーケストラ'],['chamber','🎵','木管五重奏','5人の木管'],['brass','🎺','金管五重奏','5人の金管'],['bigband','🎷','ビッグバンド','ジャズビッグバンド'],['jazz','🎹','ジャズコンボ','5人のジャズ'],['choir','🎤','合唱(4部混声)','混声4部']].map(([t,i,l,d]) => (
-                    <button key={t} className="m-preset-card" onClick={() => preset(t)}>
-                      <span className="m-pc-icon">{i}</span><div><strong>{l}</strong><small>{d}</small></div>
+                  <div className="preset-category-tabs mobile">
+                    <button className={presetCategory === 'all' ? 'active' : ''} onClick={() => setPresetCategory('all')}>すべて</button>
+                    <button className={presetCategory === '小編成' ? 'active' : ''} onClick={() => setPresetCategory('小編成')}>小編成</button>
+                    <button className={presetCategory === '大編成' ? 'active' : ''} onClick={() => setPresetCategory('大編成')}>大編成</button>
+                  </div>
+                  {PRESETS.filter(p => presetCategory === 'all' || p.category === presetCategory).map(p => (
+                    <button key={p.id} className="m-preset-card" onClick={() => { preset(p.id); setPanel(null); }}>
+                      <span className="m-pc-icon">{p.emoji}</span>
+                      <div className="m-pc-content">
+                        <strong>{p.name}</strong>
+                        <small>{p.desc}</small>
+                        <small className="m-pc-people">{p.people}</small>
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -941,7 +976,7 @@ export default function App() {
           <div className="modal">
             <h3>出力形式を選択</h3>
             <div className="exp-grid">
-              {[['PPTX','📊','PowerPoint','編集可能'],['PDF','📄','PDF','印刷向き'],['JPG','🖼️','JPEG','画像保存'],['EXCEL','📋','Excel','備品リスト']].map(([t,i,l,d]) => (
+              {[['PPTX','📊','PowerPoint','編集可能'],['PDF','📄','PDF','印刷向き'],['PNG','🖼️','PNG','透明背景対応'],['JPG','📸','JPEG','画像保存'],['EXCEL','📋','Excel','備品リスト']].map(([t,i,l,d]) => (
                 <button key={t} className="exp-card" onClick={() => exportAs(t)}><span>{i}</span><strong>{l}</strong><small style={{fontSize:10,color:'var(--txt3)'}}>{d}</small></button>
               ))}
             </div>
@@ -1061,7 +1096,20 @@ export default function App() {
               <section><h4>🎻 プリセット</h4><p>「配置」から楽器配置を自動生成。椅子と譜面台がおわん型に配置されます。</p></section>
               <section><h4>🖼️ 下絵</h4><p>ホール平面図をPDF/画像で読込可。透明度はスライダーで調整。</p></section>
               <section><h4>💾 保存・共有</h4><p>保存ボタンでGitHubリポジトリに保存されます。共有ボタンでURLをコピーすれば、誰でもプロジェクトを閲覧できます。3分ごと自動保存。プロジェクト名の横の<b>●</b>が緑=保存済み、黄=未保存。</p></section>
-              <section><h4>📤 出力</h4><ul><li><b>PowerPoint:</b> 編集可能な形式</li><li><b>PDF:</b> 印刷用高品質</li><li><b>JPEG:</b> 画像保存</li><li><b>Excel:</b> 備品集計リスト</li></ul></section>
+              <section><h4>📤 出力</h4><ul><li><b>PowerPoint:</b> 編集可能な形式</li><li><b>PDF:</b> 印刷用高品質</li><li><b>PNG:</b> 透明背景対応の画像</li><li><b>JPEG:</b> 画像保存</li><li><b>Excel:</b> 備品集計リスト</li></ul></section>
+              <section>
+                <h4>🔧 トラブルシューティング</h4>
+                <ul>
+                  <li><b>保存できない:</b> GitHub接続を確認（設定パネル）。ローカルには自動保存されます。</li>
+                  <li><b>アイテムが選択できない:</b> ロックされている可能性があります。選択ツールバーのロックアイコンで解除。</li>
+                  <li><b>動作が重い:</b> ブラウザのキャッシュをクリアするか、ページを再読み込み（Ctrl+R）。</li>
+                  <li><b>プリセットが表示されない:</b> サイドバーの「プリセット」タブに移動してください。</li>
+                </ul>
+              </section>
+              <section>
+                <h4>ℹ️ バージョン情報</h4>
+                <p>Orchestra Layout Master v3.0 • 改善されたUI/UX、プリセット機能強化、エクスポート機能拡張</p>
+              </section>
             </div>
             <button className="modal-ok" onClick={() => setPanel(null)}>閉じる</button>
           </div>
@@ -1087,9 +1135,22 @@ export default function App() {
               </section>
               <section>
                 <h4>🎨 表示設定</h4>
+                <p style={{fontSize:11,color:'var(--txt3)',marginBottom:8,lineHeight:1.6}}>キャンバスの表示方法を調整します</p>
                 <div className="settings-toggles">
-                  <label className="toggle-row"><input type="checkbox" checked={showLabelBg} onChange={e => setShowLabelBg(e.target.checked)}/><span>ラベル背景表示</span></label>
-                  <label className="toggle-row"><input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)}/><span>グリッドスナップ</span></label>
+                  <label className="toggle-row">
+                    <input type="checkbox" checked={showLabelBg} onChange={e => setShowLabelBg(e.target.checked)}/>
+                    <div>
+                      <span>ラベル背景表示</span>
+                      <small style={{fontSize:10,color:'var(--txt3)',display:'block',marginTop:2}}>アイテムのラベルに白い背景を表示</small>
+                    </div>
+                  </label>
+                  <label className="toggle-row">
+                    <input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)}/>
+                    <div>
+                      <span>グリッドスナップ</span>
+                      <small style={{fontSize:10,color:'var(--txt3)',display:'block',marginTop:2}}>アイテムをグリッドに自動吸着</small>
+                    </div>
+                  </label>
                 </div>
               </section>
               <section>
