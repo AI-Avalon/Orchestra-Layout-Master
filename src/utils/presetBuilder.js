@@ -124,7 +124,7 @@ export function buildPresetElements(type, allAssets = []) {
       { n: '2nd Vn', r: 345, s: 165, e: 225, c: 6 },
       { n: 'Va', r: 345, s: 315, e: 375, c: 6 },
       { n: 'Vc', r: 235, s: 315, e: 375, c: 6 },
-      { n: 'Cb', r: 455, s: 295, e: 355, c: 4, sp: true },
+      { n: 'Cb', r: 470, s: 322, e: 374, c: 4, sp: true },
     ].forEach((sec) => {
       const step = (sec.e - sec.s) / (sec.c - 1);
       for (let i = 0; i < sec.c; i += 1) {
