@@ -1,5 +1,6 @@
 name = "orchestra-layout-master"
-compatibility_date = "2024-01-01"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "dist"
 
 # Cloudflare Pages Functions 設定
 # ビルド設定はCloudflare Pagesダッシュボードで行います:
@@ -7,6 +8,8 @@ compatibility_date = "2024-01-01"
 # - Build output directory: dist
 
 # 環境変数は Cloudflare Pages ダッシュボードで設定してください:
-# - GH_TOKEN (GitHub Personal Access Token)
-# - GH_OWNER (GitHubユーザー名)
+# - GH_TOKEN (Fine-grained PAT: 対象はデータ保存用リポジトリのみ、Contents: Read and write)
+# - GH_OWNER (GitHubユーザー名または組織名)
 # - GH_REPO (データ保存用リポジトリ名)
+# - API_AUTH_TOKEN (任意: API保護用共有トークン)
+# - ALLOWED_ORIGINS (任意: 許可するオリジンのカンマ区切りリスト)
