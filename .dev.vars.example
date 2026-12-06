@@ -1,11 +1,23 @@
 # Cloudflare Pages Functions 環境変数（ローカル開発用）
 # 使用方法: このファイルを .dev.vars にコピーして、実際の値を設定してください
 
-# GitHub Personal Access Token (repo権限が必要)
-GH_TOKEN=ghp_your_github_token_here
+# GitHub Fine-grained Personal Access Token
+# - Resource owner: データ保存用リポジトリのオーナー
+# - Repository access: Only select repositories -> データ保存用専用リポジトリのみ選択
+# - Permissions: Repository permissions -> Contents: Read and write
+GH_TOKEN=github_pat_your_fine_grained_token_here
 
-# GitHubユーザー名
+# GitHubユーザー名または組織名
 GH_OWNER=your-github-username
 
-# リポジトリ名 (データ保存用)
+# リポジトリ名 (データ保存用の専用プライベートリポジトリ推奨)
 GH_REPO=orchestra-layout-storage
+
+# 任意: API認証トークン（設定すると保存/削除/一覧/読込APIに認証を要求）
+# API_AUTH_TOKEN=your_random_secret_token_here
+
+# 任意: 読込API (load) にもAPI認証を要求する場合は true
+# API_REQUIRE_AUTH_ON_LOAD=false
+
+# 任意: CORSで許可するオリジン（カンマ区切り。未設定時は同一オリジンのみ許可推奨）
+# ALLOWED_ORIGINS=http://localhost:5173,https://your-site.pages.dev

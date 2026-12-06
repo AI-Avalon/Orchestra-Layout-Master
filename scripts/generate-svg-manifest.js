@@ -17,20 +17,22 @@ function generateManifest() {
 
     const folders = fs.readdirSync(svgDir, { withFileTypes: true })
       .filter(dirent => dirent.isDirectory())
-      .map(dirent => dirent.name);
+      .map(dirent => dirent.name)
+      .sort((a, b) => a.localeCompare(b, 'ja'));
 
     folders.forEach(folder => {
       const folderPath = path.join(svgDir, folder);
       const files = fs.readdirSync(folderPath)
-        .filter(f => f.endsWith('.svg'))
-        .map(f => f.replace('.svg', ''));
+        .filter(f => /\.svg$/i.test(f))
+        .map(f => f.replace(/\.svg$/i, ''))
+        .sort((a, b) => a.localeCompare(b, 'ja'));
 
       if (files.length > 0) {
         manifest[folder] = files;
       }
     });
 
-    fs.writeFileSync(outputFile, JSON.stringify(manifest, null, 2), 'utf-8');
+    fs.writeFileSync(outputFile, JSON.stringify(manifest), 'utf-8');
 
     const totalFiles = Object.values(manifest).reduce((sum, files) => sum + files.length, 0);
     console.log(`✅ SVG manifest generated successfully!`);
