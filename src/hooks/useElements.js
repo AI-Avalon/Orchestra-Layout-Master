@@ -214,7 +214,7 @@ export function useElements(notify) {
   const duplicateSelected = useCallback(() => {
     const selectedSet = new Set(selIdsRef.current);
     if (selectedSet.size === 0) {
-      notify?.('複製するアイテムを選択してください', 'err');
+      notify?.('複製する対象を選択してください', 'err');
       return;
     }
 

@@ -294,7 +294,7 @@ export function useProjectPersistence({
   const loadProject = useCallback(async (id, { closeModal } = {}) => {
     const trimmed = typeof id === 'string' ? id.trim() : '';
     if (!trimmed || !isValidProjectId(trimmed)) {
-      notify?.('無効なプロジェクトIDです', 'err');
+      notify?.('無効な図面IDです', 'err');
       return false;
     }
 
@@ -329,7 +329,7 @@ export function useProjectPersistence({
       }
 
       if (!raw) {
-        notify?.('プロジェクトが見つかりません', 'err');
+        notify?.('図面が見つかりません', 'err');
         return false;
       }
 
@@ -341,7 +341,7 @@ export function useProjectPersistence({
       }
 
       if (!validated) {
-        notify?.('プロジェクトデータの形式が不正です', 'err');
+        notify?.('図面データの形式が不正です', 'err');
         return false;
       }
 
@@ -431,7 +431,7 @@ export function useProjectPersistence({
 
   const deleteProject = useCallback(async (id, source) => {
     if (!id || !isValidProjectId(id)) {
-      notify?.('無効なプロジェクトIDです', 'err');
+      notify?.('無効な図面IDです', 'err');
       return false;
     }
 
@@ -475,14 +475,14 @@ export function useProjectPersistence({
     const url = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(pid)}`;
 
     if (!ok) {
-      notify?.('保存に失敗したため共有リンクを作成できませんでした', 'err');
+      notify?.('保存に失敗したため共有URLを作成できませんでした', 'err');
       return { ok: false, copied: false, url };
     }
 
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
-        notify?.('共有リンクをコピーしました');
+        notify?.('共有URLをコピーしました');
         return { ok: true, copied: true, url };
       }
     } catch {
@@ -505,7 +505,7 @@ export function useProjectPersistence({
     setLastSaved(null);
     safeSet(CURRENT_PROJECT_KEY, nextId);
     window.history.replaceState({}, '', `?id=${encodeURIComponent(nextId)}`);
-    notify?.('新規プロジェクトを作成しました');
+    notify?.('新規図面を作成しました');
     queueMicrotask(() => {
       suppressDirtyRef.current = false;
     });
@@ -518,7 +518,7 @@ export function useProjectPersistence({
     setBgOpRaw(0.4);
     setBgColorRaw(DEFAULT_BG_COLOR);
     setDirty(false);
-    notify?.('キャンバスをリセットしました');
+    notify?.('図面を全消去しました');
     queueMicrotask(() => {
       suppressDirtyRef.current = false;
     });
@@ -547,7 +547,7 @@ export function useProjectPersistence({
         setBgRaw(dataUrl);
         setBgOpRaw(0.4);
         markDirty();
-        notify?.('下絵を読み込みました');
+        notify?.('平面図を下絵に設定しました');
         return true;
       }
       notify?.('下絵の読み込みに失敗しました', 'err');

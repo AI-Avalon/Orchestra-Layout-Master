@@ -137,7 +137,7 @@ export function AssetBrowser({
         <span>平面図を下絵として読込 (PDF/画像)</span>
         <input
           type="file"
-          accept="image/*,.pdf,application/pdf"
+          accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,.pdf,application/pdf"
           className="sr-only"
           onChange={handleFileChange}
         />
