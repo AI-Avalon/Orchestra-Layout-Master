@@ -1,63 +1,71 @@
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Content-Type": "application/json"
-};
+import {
+  buildContentsUrl,
+  buildCorsHeaders,
+  checkAuth,
+  fetchWithTimeout,
+  ghHeaders,
+  isValidProjectId,
+  jsonResponse,
+  optionsResponse,
+  sanitizeCommitText,
+  validateEnv,
+} from './_shared.js';
 
-export async function onRequestOptions() {
-  return new Response(null, {
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "DELETE,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type"
-    }
-  });
+export async function onRequestOptions({ request, env }) {
+  return optionsResponse(request, env, 'DELETE, OPTIONS');
 }
 
 export async function onRequestDelete(context) {
   const { env, request } = context;
+  const headers = buildCorsHeaders(request, env, 'DELETE, OPTIONS');
 
-  const id = new URL(request.url).searchParams.get('id');
-  if (!id) return new Response(JSON.stringify({ error: "No ID" }), { status: 400, headers: cors });
-
-  if (!env.GH_TOKEN || !env.GH_OWNER || !env.GH_REPO) {
-    return new Response(JSON.stringify({ error: "Config missing" }), { status: 500, headers: cors });
+  if (!validateEnv(env)) {
+    return jsonResponse({ ok: false, error: 'Server configuration error' }, 500, headers);
   }
 
-  const ghHeaders = {
-    "Authorization": `token ${env.GH_TOKEN}`,
-    "User-Agent": "Cloudflare-Worker",
-    "Accept": "application/vnd.github.v3+json",
-    "Content-Type": "application/json"
-  };
+  const authError = checkAuth(request, env, headers);
+  if (authError) return authError;
+
+  const id = new URL(request.url).searchParams.get('id');
+  if (!isValidProjectId(id)) {
+    return jsonResponse({ ok: false, error: 'Invalid ID' }, 400, headers);
+  }
+
+  const url = buildContentsUrl(env, `layouts/${encodeURIComponent(id)}.json`);
 
   try {
-    // まずSHAを取得
-    const getUrl = `https://api.github.com/repos/${env.GH_OWNER}/${env.GH_REPO}/contents/layouts/${id}.json`;
-    const getRes = await fetch(getUrl, { headers: ghHeaders });
+    const getRes = await fetchWithTimeout(url, { headers: ghHeaders(env) });
 
+    if (getRes.status === 404) {
+      return jsonResponse({ ok: false, error: 'Not Found' }, 404, headers);
+    }
     if (!getRes.ok) {
-      return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: cors });
+      console.error('Delete API lookup error:', getRes.status);
+      return jsonResponse({ ok: false, error: 'Upstream storage error' }, 502, headers);
     }
 
     const fileData = await getRes.json();
 
-    // ファイルを削除
-    const delRes = await fetch(getUrl, {
+    const delRes = await fetchWithTimeout(url, {
       method: 'DELETE',
-      headers: ghHeaders,
+      headers: ghHeaders(env, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        message: `Delete project: ${id}`,
-        sha: fileData.sha
-      })
+        message: `Delete project: ${sanitizeCommitText(id, 40)}`,
+        sha: fileData.sha,
+      }),
     });
 
+    if (delRes.status === 409) {
+      return jsonResponse({ ok: false, error: 'Conflict: concurrent update' }, 409, headers);
+    }
     if (!delRes.ok) {
-      const errText = await delRes.text();
-      throw new Error(`GitHub API error: ${delRes.status} - ${errText}`);
+      console.error('Delete API upstream error:', delRes.status);
+      return jsonResponse({ ok: false, error: 'Failed to delete project' }, 502, headers);
     }
 
-    return new Response(JSON.stringify({ ok: true, message: "Deleted" }), { headers: cors });
-  } catch (error) {
-    return new Response(JSON.stringify({ error: error.message }), { status: 500, headers: cors });
+    return jsonResponse({ ok: true, message: 'Deleted' }, 200, headers);
+  } catch (err) {
+    console.error('Delete API error:', err?.message);
+    return jsonResponse({ ok: false, error: 'Failed to delete project' }, 500, headers);
   }
 }
