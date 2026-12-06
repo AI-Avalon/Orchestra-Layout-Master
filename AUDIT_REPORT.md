@@ -250,3 +250,48 @@ P0/P1 実装計画を進める前に、以下の **4 点** についてご判断
    - また、`public/svg/*.svg`（534件）の不要メタデータ除去と欠落 `viewBox` 50件の補完（SVGO 最適化）を実施してよろしいですか？
 4. **ダークテーマ（Stage Console）の実装時期**
    - P0/P1 はまず視認性の高い **ライト製図テーマ（Drafting Paper & Ink: `#0F5E59`）** で完成させ、暗転リハーサル向けのダークテーマ切替は **P2** で追加する進め方でよろしいですか？
+
+
+---
+
+## 9. Phase 2 改修結果・Before / After 実測比較
+
+Phase 2（Wave 0〜4）にて P0/P1 全項目および主要 P2 項目を実装し、ビルド・静的検査・単体テスト・内蔵ブラウザ実測・別ワーカー視点の独立目視検証をすべて完了した。
+
+### 9.1 Before / After 実測 KPI 比較表
+
+| 指標カテゴリ | 計測項目 | Phase 1 (Before) | Phase 2 (After) | 改善効果 / 備考 |
+|---|---|---:|---:|---|
+| **ビルド** | `npm.cmd run build` 所要時間 | 8,472 ms (Vite 6.80s) | **7,854 ms (Vite 6.69s)** | 500 kB 超チャンク警告 **0 件**（Before: 1 件） |
+| **初期 JS (合計)** | 初回ロード JS チャンク合計 | 1,976,997 B / **gz 625,007 B** | **560,591 B / gz 173,100 B** | **-71.6% raw / -72.3% gzip**（`index`+`react`+`konva`+`lucide`） |
+| **エントリー JS** | `index-*.js` 単体 | 1,976,997 B / gz 625,007 B | **106,188 B / gz 33,683 B** | **-94.6% gzip**（`pdfjs`/`pptxgenjs`/`jspdf` は動的 `import()`、Excel はゼロ依存化） |
+| **未使用 jsPDF 推移** | `html2canvas` + `canvg` + `dompurify` | 374,787 B / gz 108,219 B | **33 B (`emptyStub`) / gz 53 B** | **-99.95%**（Vite `resolve.alias` で除外） |
+| **CSS バンドル** | `index-*.css` | 36,242 B / gz 7,311 B | **38,728 B / gz 7,020 B** | **-4.0% gzip**（ライト製図＋ダーク切替トークン込み） |
+| **`dist/` 総容量** | 全アセット込み | 543 ファイル / 8,611,861 B | **548 ファイル / 6,189,374 B** | **-28.1% (-2,422,487 B)** |
+| **534 種 SVG** | `public/svg/**` 総量 / `viewBox` 欠落 | 5,130,112 B / 欠落 50 件 | **3,277,241 B / 欠落 0 件** | **-36.12%**（幾何タグ数 534/534 完全一致検証済） |
+| **範囲選択レイテンシ** | 166要素 30-step (`onStageMove`) | 468 ms (`max 16 ms`) | **330 ms (`max 12 ms`)** | **-29.5%**（Konva `overlayLayer` 直接更新で選択中 React commit 0 回） |
+| **履歴 Undo / Redo** | 166要素 5往復平均 (`webview_browser`) | Undo 191.8 ms / Redo 155.8 ms | **Undo 170.2 ms / Redo 140.8 ms** | **-11.3% / -9.6%**（`structuredClone` 廃止・構造共有化） |
+| **SVG パレット二重生成** | モバイル `390×844` `照明` 展開時 `<img>` | 348 枚 (DOM 1,382) | **174 枚 (DOM 784)** | **-50.0%**（PC `.sb` とモバイル排他マウント） |
+| **検索 UX** | `"マイク"` 検索時 | フォルダ閉じたまま (0 枚表示) | **一致フォルダ (`音響`17, `音響結線図`5) 自動展開** | `useDeferredValue` 適用 |
+| **画面占有率 (Tablet 縦)** | `768×1024` ステージ面積比率 | **14.97%** (`408×288.59 px`) | **45.62%** (`712.20×503.75 px`) | **3.05 倍 (+30.65 pt)**（ドロワー既定閉・ステータスバー外出し） |
+| **画面占有率 (Tablet 横)** | `1024×768` ステージ面積比率 | 39.65% (`664×469.66 px`) | **47.62%** (`727.66×514.69 px`) | **+7.97 pt**（右サイドバー廃止統合） |
+| **モバイル UI 重なり** | `390×844` 全要素干渉チェック | 選択バー・D-pad がキャンバス/ID に重なり | **全ペア重なり 0** | D-pad `44×44px` + `onClick` 対応 |
+| **Impeccable AI スロップ** | 決定論的パターン検出合計 | **238 件** | **0 件** | 紫配色・blur・グロー影・角丸≥10px・絵文字・生記号・`transition:all`・`!important`・`.bak` 等すべて 0 |
+| **WCAG 2.1 AA** | コントラスト FAIL / `aria-*` / `:focus-visible` / `<11px` | FAIL 11 / `aria` 0 / `focus-visible` 0 / `<12px` 39 | **FAIL 0 / `aria` 178 / `role` 14 / `focus-visible` 1 / `<11px` 0** | `user-scalable=no` 削除、`prefers-reduced-motion`・`tabular-nums` (14) 導入 |
+| **ESLint (`npm run lint`)** | 静的解析結果 | Exit 2 (ESLint 8 非互換クラッシュ) | **Exit 0（0 errors, 0 warnings）** | ESLint v9.39.5 構成整合 + CI 新設 |
+| **脆弱性 (`npm audit`)** | 既知脆弱性合計 | **28 件** (Critical 2, High 14, Mod 11, Low 1) | **15 件** (Critical 1, High 9, Mod 4, Low 1) | `xlsx`/`uuid`/`date-fns` 削除 & `jspdf@4.2.1` 更新（残存は Vite 5 / ESLint / pptxgenjs の開発・推移依存のみ） |
+| **独立 UI 目視レビュー** | 別ワーカー (`Independent Visual UI Reviewer 3`) | — | **PASS**（全 3 画面幅・全 5 基準） | キャンバス欠け・ボタン重なり・ラベル折り返し/被り・コントラスト・スロップすべて合格 |
+
+### 9.2 Phase 2 で実施した主な設計・セキュリティ改善
+- **Backend API (`functions/api/{_shared,save,load,list,delete}.js`, `public/_headers`)**:
+  - 厳格な ID ホワイトリスト（8桁 hex / UUIDv4）＋ `encodeURIComponent` によるパストラバーサル/`?`切捨て SSRF 修正（単体テスト 10/10 pass）。
+  - `env.API_AUTH_TOKEN` 設定時の定数時間認証ガード（`Bearer` / `X-API-Key`）、CORS オリジン制限（`ALLOWED_ORIGINS` + `Vary: Origin`）、5MB 上限＆JSON スキーマ検証、Git コミットメッセージ制御文字サニタイズ、`TextEncoder` チャンク Base64、1MB 超ファイルの Git Blob API フォールバック、`?check=1` 単一プローブ、409/502 エラーサニタイズ、CSP・セキュリティヘッダ導入。
+- **軽量化・不具合修正 (`src/constants/*`, `src/utils/*`, `src/hooks/*`, `src/components/**`)**:
+  - `xlsx` 依存を廃止しゼロ依存の `src/utils/xlsxWriter.js`（数式インジェクション `'` 無害化・CRC32 ZIP・UTF-8 日本語シート対応）へ置換。
+  - Konva 4 レイヤー分離（`staticLayer` / `itemsLayer` / `labelsLayer` / `overlayLayer`）、SVG 共有プリラスタライズキャッシュ (`imageCache.js`)、`ElementLabel` 最前面化＆`wrap="none"`、`2管編成オーケストラ` のコントラバス弧調整、`dirty` 誤発火修正、全操作への `locked` ガード・履歴記録統一、透過 PNG 出力実装、PPTX A4 横座標＆`await` 修正。
+
+### 9.3 Cloudflare Pages 管理画面側で推奨される手動運用作業
+コード側の改修とは別に、本番環境（Cloudflare Pages）では以下の運用変更を推奨します：
+1. **データ保存先リポジトリの分離**: 環境変数 `GH_REPO` をアプリ本体リポジトリとは別のプライベートデータ専用リポジトリ（例: `orchestra-layout-storage`）へ切り替える（アプリ保存コミットによる本番ビルドの連続発火とソース改ざんリスクを遮断）。
+2. **PAT の最小権限化**: 既存の Classic PAT（`repo` 全権限）を失効させ、上記データ専用リポジトリの `Contents: Read and write` のみに限定した期限付き **Fine-grained PAT** を `GH_TOKEN` へ再設定する。
+3. **API 認証・CORS 環境変数の設定**: Cloudflare Pages の環境変数に任意の強固な `API_AUTH_TOKEN`（設定画面の「API認証トークン」欄からセッション内入力可能）および必要に応じ `ALLOWED_ORIGINS` を設定する。
