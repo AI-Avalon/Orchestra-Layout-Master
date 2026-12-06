@@ -1,0 +1,14 @@
+export const A4_W = 1189;
+export const A4_H = 841;
+export const GRID = 50;
+export const SVG_BASE = '/svg';
+export const MAX_HIST = 30;
+export const MAX_FILE_BYTES = 15 * 1024 * 1024;
+export const MAX_UNDERLAY_EDGE = 1800;
+export const DEFAULT_BG_COLOR = '#ffffff';
+export const DEFAULT_ACCENT = '#0f5e59';
+export const DEFAULT_SHAPE_COLOR = '#475569';
+export const DEFAULT_PROJECT_NAME = '無題の図面';
+export const MIN_ZOOM_SCALE = 0.25;
+export const MAX_ZOOM_SCALE = 3.0;
+export const APP_VERSION = '3.0.0';
