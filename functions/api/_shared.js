@@ -139,7 +139,12 @@ export function decodeBase64Utf8(b64) {
 
 export function sanitizeCommitText(str, maxLen = 80) {
   if (typeof str !== 'string') return '';
-  return str.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim().slice(0, maxLen);
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    out += code < 0x20 || code === 0x7f ? ' ' : str[i];
+  }
+  return out.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 export function isValidProjectId(id) {
