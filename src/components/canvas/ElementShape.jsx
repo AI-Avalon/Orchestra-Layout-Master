@@ -30,10 +30,21 @@ function measureTextWidth(text, font) {
   return Math.ceil(measureContext.measureText(text).width);
 }
 
+function computeImageDisplaySize(img, entry) {
+  if (!img) return { w: 50, h: 50 };
+  const nw = entry?.naturalWidth || img.width || 100;
+  const nh = entry?.naturalHeight || img.height || 100;
+  const ratio = nh > 0 ? nw / nh : 1;
+  if (ratio >= 1) {
+    return { w: 80, h: 80 / ratio };
+  }
+  return { w: 80 * ratio, h: 80 };
+}
+
 function renderShapeNode(d) {
   const color = d.color || DEFAULT_SHAPE_COLOR;
   const label = d.label || '';
-  const lw = label ? Math.max(20, measureTextWidth(label, 'bold 11px sans-serif')) : 0;
+  const lw = label ? Math.max(24, measureTextWidth(label, 'bold 11px sans-serif') + 8) : 0;
   const invRotation = -(d.rotation || 0);
 
   let geometry = null;
@@ -125,9 +136,9 @@ function renderShapeNode(d) {
         >
           {isLinear && (
             <Rect
-              x={-lw / 2 - 5}
+              x={-lw / 2 - 4}
               y={-9}
-              width={lw + 10}
+              width={lw + 8}
               height={18}
               cornerRadius={3}
               fill="#18181b"
@@ -141,6 +152,8 @@ function renderShapeNode(d) {
             y={-6}
             width={lw}
             align="center"
+            wrap="none"
+            fontFamily="sans-serif"
             fontSize={11}
             fontStyle="bold"
             fill="#ffffff"
@@ -152,12 +165,76 @@ function renderShapeNode(d) {
   );
 }
 
+export const ElementLabel = React.memo(
+  function ElementLabel({ d, showLabelBg = true, labelMapRef }) {
+    const [img, entry] = useCachedImage(d.type === 'image' ? d.src : null);
+
+    const setLabelRef = useCallback((node) => {
+      const map = labelMapRef?.current;
+      if (!map) return;
+      if (node) {
+        map.set(d.id, node);
+      } else {
+        map.delete(d.id);
+      }
+    }, [d.id, labelMapRef]);
+
+    if (d.type !== 'image' || !d.label) {
+      return null;
+    }
+
+    const { h } = computeImageDisplaySize(img, entry);
+    const scaledHalfH = (h * Math.abs(d.scaleY || 1)) / 2;
+    const lw = Math.max(20, measureTextWidth(d.label, 'bold 11px sans-serif') + 8);
+
+    return (
+      <Group
+        ref={setLabelRef}
+        x={d.x}
+        y={d.y}
+        offsetY={scaledHalfH + 12}
+        opacity={d.opacity ?? 1}
+        listening={false}
+      >
+        {showLabelBg && (
+          <Rect
+            x={-lw / 2 - 4}
+            y={-9}
+            width={lw + 8}
+            height={17}
+            cornerRadius={2}
+            fill="#ffffff"
+            stroke="#d4d4d0"
+            strokeWidth={0.5}
+            opacity={0.94}
+            perfectDrawEnabled={false}
+          />
+        )}
+        <KonvaText
+          text={d.label}
+          x={-lw / 2}
+          y={-6}
+          width={lw}
+          align="center"
+          wrap="none"
+          fontFamily="sans-serif"
+          fontSize={11}
+          fontStyle="bold"
+          fill={d.labelColor || '#18181b'}
+          perfectDrawEnabled={false}
+        />
+      </Group>
+    );
+  },
+  (prev, next) => prev.d === next.d && prev.showLabelBg === next.showLabelBg
+);
+
 export const ElementShape = React.memo(
   function ElementShape({
     d,
     sel,
-    showLabelBg = true,
     nodeMapRef,
+    labelMapRef,
     onSelectRef,
     onChangeRef,
     onEditRef,
@@ -178,30 +255,12 @@ export const ElementShape = React.memo(
       }
     }, [d.id, nodeMapRef]);
 
-    let w = 50;
-    let h = 50;
-    if (d.type === 'image' && img) {
-      const nw = entry?.naturalWidth || img.width || 100;
-      const nh = entry?.naturalHeight || img.height || 100;
-      const ratio = nh > 0 ? nw / nh : 1;
-      if (ratio >= 1) {
-        w = 80;
-        h = 80 / ratio;
-      } else {
-        h = 80;
-        w = 80 * ratio;
-      }
-    }
-
-    const imageLabelWidth =
-      d.type === 'image' && d.label
-        ? Math.max(16, measureTextWidth(d.label, 'bold 11px sans-serif'))
-        : 0;
+    const { w, h } = d.type === 'image' ? computeImageDisplaySize(img, entry) : { w: 50, h: 50 };
 
     const textFontSize = d.fontSize || 24;
     const textWidth =
       d.type !== 'image' && d.type !== 'shape'
-        ? Math.max(16, measureTextWidth(d.text || '', `${textFontSize}px sans-serif`))
+        ? Math.max(20, measureTextWidth(d.text || '', `${textFontSize}px sans-serif`) + 8)
         : 0;
 
     return (
@@ -230,8 +289,16 @@ export const ElementShape = React.memo(
           if (!d.locked) onEditRef?.current?.(d);
         }}
         onDragMove={(e) => {
+          const nx = e.target.x();
+          const ny = e.target.y();
+          const labelNode = labelMapRef?.current?.get(d.id);
+          if (labelNode) {
+            labelNode.x(nx);
+            labelNode.y(ny);
+            labelNode.getLayer()?.batchDraw();
+          }
           if (sel && onGroupDragMoveRef?.current) {
-            onGroupDragMoveRef.current(d.id, e.target.x() - d.x, e.target.y() - d.y);
+            onGroupDragMoveRef.current(d.id, nx - d.x, ny - d.y);
           }
         }}
         onDragEnd={(e) => {
@@ -259,57 +326,28 @@ export const ElementShape = React.memo(
         }}
       >
         {d.type === 'image' ? (
-          <>
-            {img ? (
-              <KonvaImage
-                image={img}
-                width={w}
-                height={h}
-                offsetX={w / 2}
-                offsetY={h / 2}
-                perfectDrawEnabled={false}
-              />
-            ) : (
-              <Rect
-                width={40}
-                height={40}
-                fill="#f4f4f2"
-                stroke="#71717a"
-                strokeWidth={1}
-                offsetX={20}
-                offsetY={20}
-                cornerRadius={4}
-                perfectDrawEnabled={false}
-              />
-            )}
-            {d.label && (
-              <Group x={0} y={-h / 2 - 14} rotation={-(d.rotation || 0)} listening={false}>
-                {showLabelBg && (
-                  <Rect
-                    x={-imageLabelWidth / 2 - 5}
-                    y={-9}
-                    width={imageLabelWidth + 10}
-                    height={18}
-                    cornerRadius={2}
-                    fill="#ffffff"
-                    opacity={0.9}
-                    perfectDrawEnabled={false}
-                  />
-                )}
-                <KonvaText
-                  text={d.label}
-                  x={-imageLabelWidth / 2}
-                  y={-6}
-                  width={imageLabelWidth}
-                  align="center"
-                  fontSize={11}
-                  fontStyle="bold"
-                  fill={d.labelColor || '#18181b'}
-                  perfectDrawEnabled={false}
-                />
-              </Group>
-            )}
-          </>
+          img ? (
+            <KonvaImage
+              image={img}
+              width={w}
+              height={h}
+              offsetX={w / 2}
+              offsetY={h / 2}
+              perfectDrawEnabled={false}
+            />
+          ) : (
+            <Rect
+              width={40}
+              height={40}
+              fill="#f4f4f2"
+              stroke="#71717a"
+              strokeWidth={1}
+              offsetX={20}
+              offsetY={20}
+              cornerRadius={4}
+              perfectDrawEnabled={false}
+            />
+          )
         ) : d.type === 'shape' ? (
           renderShapeNode(d)
         ) : (
@@ -318,6 +356,7 @@ export const ElementShape = React.memo(
             fontSize={textFontSize}
             fill={d.color || '#18181b'}
             fontFamily="sans-serif"
+            wrap="none"
             offsetX={textWidth / 2}
             offsetY={textFontSize / 2}
             perfectDrawEnabled={false}
@@ -326,8 +365,5 @@ export const ElementShape = React.memo(
       </Group>
     );
   },
-  (prev, next) =>
-    prev.d === next.d
-    && prev.sel === next.sel
-    && prev.showLabelBg === next.showLabelBg
+  (prev, next) => prev.d === next.d && prev.sel === next.sel
 );

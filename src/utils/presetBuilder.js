@@ -118,19 +118,20 @@ export function buildPresetElements(type, allAssets = []) {
       elements.push(makeShapeEl('circle', 'Dr', cx - 300, cy + 50, 2, 2));
     }
   } else if (type === 'orchestra') {
+    const ocy = A4_H * 0.69;
     [
-      { n: '1st Vn', r: 260, s: 165, e: 225, c: 8 },
-      { n: '2nd Vn', r: 360, s: 165, e: 225, c: 6 },
-      { n: 'Va', r: 360, s: 315, e: 375, c: 6 },
-      { n: 'Vc', r: 260, s: 315, e: 375, c: 6 },
-      { n: 'Cb', r: 450, s: 300, e: 360, c: 4, sp: true },
+      { n: '1st Vn', r: 235, s: 165, e: 225, c: 8 },
+      { n: '2nd Vn', r: 345, s: 165, e: 225, c: 6 },
+      { n: 'Va', r: 345, s: 315, e: 375, c: 6 },
+      { n: 'Vc', r: 235, s: 315, e: 375, c: 6 },
+      { n: 'Cb', r: 455, s: 295, e: 355, c: 4, sp: true },
     ].forEach((sec) => {
       const step = (sec.e - sec.s) / (sec.c - 1);
       for (let i = 0; i < sec.c; i += 1) {
         const a = sec.s + step * i;
         const rad = (a * Math.PI) / 180;
         const px = cx + sec.r * Math.cos(rad);
-        const py = cy + sec.r * Math.sin(rad) * 0.65;
+        const py = ocy + sec.r * Math.sin(rad) * 0.65;
         if (sec.sp && bass) {
           elements.push(makeImageEl(bass, `${sec.n}${i + 1}`, px, py, a + 90));
         } else {
@@ -143,22 +144,22 @@ export function buildPresetElements(type, allAssets = []) {
       ['Fl1', 'Fl2', 'Ob1', 'Ob2'],
       ['Cl1', 'Cl2', 'Fg1', 'Fg2'],
     ].forEach((row, ri) => {
-      row.forEach((inst, i) => addPlayer(inst, cx - 120 + i * 80, cy - 180 - ri * 65));
+      row.forEach((inst, i) => addPlayer(inst, cx - 135 + i * 90, ocy - 185 - ri * 80));
     });
     for (let i = 0; i < 4; i += 1) {
-      addPlayer(`Hr${i + 1}`, cx - 180 - i * 60, cy - 320, 10);
+      addPlayer(`Hr${i + 1}`, cx - 185 - i * 65, ocy - 355, 10);
     }
     for (let i = 0; i < 3; i += 1) {
-      addPlayer(`Tp${i + 1}`, cx + 80 + i * 70, cy - 320, -10);
+      addPlayer(`Tp${i + 1}`, cx + 80 + i * 75, ocy - 355, -10);
     }
     for (let i = 0; i < 3; i += 1) {
-      addPlayer(`Tb${i + 1}`, cx + 80 + i * 70, cy - 390, -10);
+      addPlayer(`Tb${i + 1}`, cx + 80 + i * 75, ocy - 435, -10);
     }
-    addPlayer('Tub', cx + 300, cy - 390, -15);
+    addPlayer('Tub', cx + 315, ocy - 435, -15);
     if (timp) {
-      elements.push(makeImageEl(timp, 'Timpani', cx - 280, cy - 400, 15));
+      elements.push(makeImageEl(timp, 'Timpani', cx - 295, ocy - 435, 15));
     }
-    elements.push(makeShapeEl('rect', '指揮台', cx, cy + 120, 1.5, 1.5));
+    elements.push(makeShapeEl('rect', '指揮台', cx, ocy + 115, 1.5, 1.5));
   } else if (type === 'bigband') {
     [
       { y: cy - 50, c: 5, n: 'Sax' },

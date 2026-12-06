@@ -4,7 +4,7 @@ import { Stage, Layer, Rect, Transformer } from 'react-konva';
 import { A4_W, A4_H, DEFAULT_BG_COLOR } from '../../constants/layout';
 import { BgLayer } from './BgLayer';
 import { GridLayer } from './GridLayer';
-import { ElementShape } from './ElementShape';
+import { ElementShape, ElementLabel } from './ElementShape';
 
 if (typeof window !== 'undefined') {
   Konva.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -41,11 +41,13 @@ export function StageCanvas({
   const [isSelecting, setIsSelecting] = useState(false);
 
   const itemsLayerRef = useRef(null);
+  const labelsLayerRef = useRef(null);
   const overlayLayerRef = useRef(null);
   const trRef = useRef(null);
   const selRectRef = useRef(null);
   const selBoxRef = useRef(null);
   const nodeMapRef = useRef(new Map());
+  const labelMapRef = useRef(new Map());
   const cleanupWindowListenersRef = useRef(null);
 
   const elsRef = useRef(els);
@@ -72,9 +74,14 @@ export function StageCanvas({
         if (node) {
           node.position({ x: el.x + dx, y: el.y + dy });
         }
+        const labelNode = labelMapRef.current.get(el.id);
+        if (labelNode) {
+          labelNode.position({ x: el.x + dx, y: el.y + dy });
+        }
       }
     }
     itemsLayerRef.current?.batchDraw();
+    labelsLayerRef.current?.batchDraw();
   }, []);
 
   const handleGroupDragEndInternal = useCallback((draggedId, dx, dy) => {
@@ -85,8 +92,13 @@ export function StageCanvas({
         if (node) {
           node.position({ x: el.x, y: el.y });
         }
+        const labelNode = labelMapRef.current.get(el.id);
+        if (labelNode) {
+          labelNode.position({ x: el.x, y: el.y });
+        }
       }
       itemsLayerRef.current?.batchDraw();
+      labelsLayerRef.current?.batchDraw();
     }
   }, [onGroupDragEnd]);
 
@@ -283,13 +295,24 @@ export function StageCanvas({
                 key={el.id}
                 d={el}
                 sel={selIdSet.has(el.id)}
-                showLabelBg={showLabelBg}
                 nodeMapRef={nodeMapRef}
+                labelMapRef={labelMapRef}
                 onSelectRef={onSelectRef}
                 onChangeRef={onChangeRef}
                 onEditRef={onEditRef}
                 onGroupDragMoveRef={onGroupDragMoveRef}
                 onGroupDragEndRef={onGroupDragEndRef}
+              />
+            ))}
+          </Layer>
+
+          <Layer ref={labelsLayerRef} listening={false}>
+            {els.map((el) => (
+              <ElementLabel
+                key={el.id}
+                d={el}
+                showLabelBg={showLabelBg}
+                labelMapRef={labelMapRef}
               />
             ))}
           </Layer>
