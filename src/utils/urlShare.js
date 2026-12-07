@@ -31,8 +31,8 @@ async function deflateRaw(bytes) {
   if (typeof globalThis.CompressionStream !== 'function') return null;
   const cs = new globalThis.CompressionStream('deflate-raw');
   const writer = cs.writable.getWriter();
-  writer.write(bytes);
-  writer.close();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
   const ab = await new Response(cs.readable).arrayBuffer();
   return new Uint8Array(ab);
 }
@@ -43,8 +43,8 @@ async function inflateRaw(bytes) {
   }
   const ds = new globalThis.DecompressionStream('deflate-raw');
   const writer = ds.writable.getWriter();
-  writer.write(bytes);
-  writer.close();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
 
   const reader = ds.readable.getReader();
   const chunks = [];
@@ -54,7 +54,7 @@ async function inflateRaw(bytes) {
     if (done) break;
     total += value.byteLength;
     if (total > MAX_DECOMPRESSED_BYTES) {
-      await reader.cancel();
+      await reader.cancel().catch(() => {});
       throw new Error('Shared URL payload exceeds size limit');
     }
     chunks.push(value);
