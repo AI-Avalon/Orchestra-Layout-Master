@@ -30,7 +30,10 @@ function measureTextWidth(text, font) {
   return Math.ceil(measureContext.measureText(text).width);
 }
 
-function computeImageDisplaySize(img, entry) {
+function computeImageDisplaySize(img, entry, d) {
+  if (Number.isFinite(d?.w) && d.w > 0 && Number.isFinite(d?.h) && d.h > 0) {
+    return { w: d.w, h: d.h };
+  }
   if (!img) return { w: 50, h: 50 };
   const nw = entry?.naturalWidth || img.width || 100;
   const nh = entry?.naturalHeight || img.height || 100;
@@ -183,7 +186,7 @@ export const ElementLabel = React.memo(
       return null;
     }
 
-    const { h } = computeImageDisplaySize(img, entry);
+    const { h } = computeImageDisplaySize(img, entry, d);
     const scaledHalfH = (h * Math.abs(d.scaleY || 1)) / 2;
     const lw = Math.max(20, measureTextWidth(d.label, 'bold 11px sans-serif') + 8);
 
@@ -255,7 +258,8 @@ export const ElementShape = React.memo(
       }
     }, [d.id, nodeMapRef]);
 
-    const { w, h } = d.type === 'image' ? computeImageDisplaySize(img, entry) : { w: 50, h: 50 };
+    const { w } = d.type === 'image' ? computeImageDisplaySize(img, entry, d) : { w: 50 };
+    const h = d.type === 'image' ? computeImageDisplaySize(img, entry, d).h : 50;
 
     const textFontSize = d.fontSize || 24;
     const textWidth =

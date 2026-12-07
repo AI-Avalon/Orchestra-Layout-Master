@@ -64,7 +64,10 @@ export async function exportToPPTX(stageRef, projectName, els = [], bg = null, b
         }
         let bw = 80;
         let bh = 80;
-        if (entry?.naturalWidth && entry?.naturalHeight) {
+        if (Number.isFinite(el.w) && el.w > 0 && Number.isFinite(el.h) && el.h > 0) {
+          bw = el.w;
+          bh = el.h;
+        } else if (entry?.naturalWidth && entry?.naturalHeight) {
           const r = entry.naturalWidth / entry.naturalHeight;
           if (r >= 1) {
             bw = 80;

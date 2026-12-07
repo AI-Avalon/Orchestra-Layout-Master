@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const MAX_RASTER_EDGE = 240;
+const MAX_RASTER_EDGE = 400;
 const imageCache = new Map();
 const inFlightRequests = new Map();
 
