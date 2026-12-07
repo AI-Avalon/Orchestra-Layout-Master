@@ -1,5 +1,15 @@
 import React, { useDeferredValue, useMemo } from 'react';
-import { Search, X, Type, Square, Circle, ChevronRight, Upload } from 'lucide-react';
+import {
+  Search,
+  X,
+  Type,
+  Square,
+  Circle,
+  ArrowUpRight,
+  Minus,
+  ChevronRight,
+  Upload,
+} from 'lucide-react';
 
 export function AssetBrowser({
   mobile = false,
@@ -66,17 +76,25 @@ export function AssetBrowser({
       </div>
 
       <div className={mobile ? 'm-tools-row' : 'sb-tools'}>
-        <button type="button" onClick={onAddText}>
+        <button type="button" onClick={onAddText} aria-label="文字を追加" title="文字を追加">
           <Type size={15} strokeWidth={1.6} aria-hidden="true" />
           <span>文字</span>
         </button>
-        <button type="button" onClick={() => onAddShape?.('rect')}>
+        <button type="button" onClick={() => onAddShape?.('rect')} aria-label="矩形を追加" title="矩形を追加">
           <Square size={15} strokeWidth={1.6} aria-hidden="true" />
           <span>矩形</span>
         </button>
-        <button type="button" onClick={() => onAddShape?.('circle')}>
+        <button type="button" onClick={() => onAddShape?.('circle')} aria-label="円を追加" title="円を追加">
           <Circle size={15} strokeWidth={1.6} aria-hidden="true" />
           <span>円</span>
+        </button>
+        <button type="button" onClick={() => onAddShape?.('arrow')} aria-label="矢印を追加" title="動線・向きの矢印">
+          <ArrowUpRight size={15} strokeWidth={1.6} aria-hidden="true" />
+          <span>矢印</span>
+        </button>
+        <button type="button" onClick={() => onAddShape?.('line')} aria-label="直線を追加" title="仕切り・幕の直線">
+          <Minus size={15} strokeWidth={1.6} aria-hidden="true" />
+          <span>直線</span>
         </button>
       </div>
 
@@ -110,6 +128,19 @@ export function AssetBrowser({
                         type="button"
                         key={item.src}
                         className="svg-btn"
+                        draggable={!mobile}
+                        onDragStart={(e) => {
+                          e.dataTransfer?.setData(
+                            'application/x-olm-asset',
+                            JSON.stringify({
+                              src: item.src,
+                              name: item.name,
+                              wMm: item.wMm,
+                              hMm: item.hMm,
+                            })
+                          );
+                          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+                        }}
                         onClick={() => onAddAsset?.(item)}
                         title={item.name}
                       >

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { FileUp } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { ProjectListSection } from '../shared/ProjectListSection';
 
@@ -6,10 +7,12 @@ export function LoadModal({
   onClose,
   cloudLoading = false,
   cloudAvailable = null,
+  cloudBackend = null,
   cloudProjects = [],
   localProjects = [],
   onLoadProject,
   onDeleteProject,
+  onImportBackupFile,
   onNotify,
 }) {
   const [inputId, setInputId] = useState('');
@@ -23,6 +26,20 @@ export function LoadModal({
     onLoadProject?.(trimmed, { closeModal: onClose });
   };
 
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImportBackupFile?.(file, { closeModal: onClose });
+    }
+    e.target.value = '';
+  };
+
+  const cloudTitle = cloudBackend === 'kv'
+    ? 'クラウド保存 (Cloudflare KV)'
+    : cloudBackend === 'github'
+      ? 'クラウド保存 (GitHub)'
+      : 'クラウド保存';
+
   return (
     <ModalShell
       title="図面を開く"
@@ -30,9 +47,23 @@ export function LoadModal({
       onClose={onClose}
       size="lg"
     >
+      <div className="load-file-row">
+        <label className="load-file-btn">
+          <FileUp size={15} strokeWidth={1.6} aria-hidden="true" />
+          <span>図面ファイルを開く (.olm.json / .json)</span>
+          <input
+            type="file"
+            accept=".json,.olm.json,application/json"
+            className="sr-only"
+            onChange={handleFileChange}
+          />
+        </label>
+        <p className="load-file-hint">キャンバス画面へのドラッグ＆ドロップでも開けます</p>
+      </div>
+
       {cloudAvailable !== false && (
         <ProjectListSection
-          title="クラウド保存"
+          title={cloudTitle}
           source="cloud"
           projects={cloudProjects}
           loading={cloudLoading}
@@ -43,7 +74,7 @@ export function LoadModal({
       )}
 
       <ProjectListSection
-        title="この端末に保存"
+        title="この端末に保存（IndexedDB）"
         source="local"
         projects={localProjects}
         emptyText="この端末に保存された図面はありません"

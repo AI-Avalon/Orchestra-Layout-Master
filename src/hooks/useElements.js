@@ -86,10 +86,10 @@ export function useElements(notify) {
     return created;
   }, [applyChange, setSelIds]);
 
-  const addElements = useCallback((items, labelMsg) => {
+  const addElements = useCallback((items, labelMsg, { replace = false } = {}) => {
     if (!Array.isArray(items) || items.length === 0) return [];
     const created = items.map((item) => normalizeElement(item));
-    applyChange((prev) => [...prev, ...created], true);
+    applyChange((prev) => (replace ? created : [...prev, ...created]), true);
     setSelIds([]);
     if (labelMsg) notify?.(labelMsg);
     return created;
@@ -159,7 +159,19 @@ export function useElements(notify) {
     if (targets.length < 2) return;
 
     const patchById = new Map();
-    if (mode === 'ch') {
+    if (mode === 'left') {
+      const minX = Math.min(...targets.map((el) => el.x));
+      for (const el of targets) patchById.set(el.id, { x: minX });
+    } else if (mode === 'right') {
+      const maxX = Math.max(...targets.map((el) => el.x));
+      for (const el of targets) patchById.set(el.id, { x: maxX });
+    } else if (mode === 'top') {
+      const minY = Math.min(...targets.map((el) => el.y));
+      for (const el of targets) patchById.set(el.id, { y: minY });
+    } else if (mode === 'bottom') {
+      const maxY = Math.max(...targets.map((el) => el.y));
+      for (const el of targets) patchById.set(el.id, { y: maxY });
+    } else if (mode === 'ch') {
       const avgX = targets.reduce((sum, el) => sum + el.x, 0) / targets.length;
       for (const el of targets) patchById.set(el.id, { x: avgX });
     } else if (mode === 'cv') {
@@ -173,6 +185,14 @@ export function useElements(notify) {
       sorted.forEach((el, index) => {
         patchById.set(el.id, { x: minX + step * index });
       });
+    } else if (mode === 'dy') {
+      const sorted = [...targets].sort((a, b) => a.y - b.y);
+      const minY = sorted[0].y;
+      const maxY = sorted[sorted.length - 1].y;
+      const step = (maxY - minY) / (sorted.length - 1);
+      sorted.forEach((el, index) => {
+        patchById.set(el.id, { y: minY + step * index });
+      });
     } else {
       return;
     }
@@ -184,6 +204,52 @@ export function useElements(notify) {
       }),
       true
     );
+  }, [applyChange]);
+
+  const bringToFront = useCallback(() => {
+    const selectedSet = new Set(selIdsRef.current);
+    if (selectedSet.size === 0) return;
+    const rest = [];
+    const front = [];
+    for (const el of elsRef.current) {
+      if (selectedSet.has(el.id)) front.push(el);
+      else rest.push(el);
+    }
+    if (front.length > 0 && rest.length > 0) {
+      applyChange([...rest, ...front], true);
+      notify?.('最前面へ移動しました');
+    }
+  }, [applyChange, notify]);
+
+  const sendToBack = useCallback(() => {
+    const selectedSet = new Set(selIdsRef.current);
+    if (selectedSet.size === 0) return;
+    const back = [];
+    const rest = [];
+    for (const el of elsRef.current) {
+      if (selectedSet.has(el.id)) back.push(el);
+      else rest.push(el);
+    }
+    if (back.length > 0 && rest.length > 0) {
+      applyChange([...back, ...rest], true);
+      notify?.('最背面へ移動しました');
+    }
+  }, [applyChange, notify]);
+
+  const updateSelectedProps = useCallback((patchOrBuilder) => {
+    const selectedSet = new Set(selIdsRef.current);
+    if (selectedSet.size === 0) return;
+    let changed = false;
+    const nextEls = elsRef.current.map((el) => {
+      if (!selectedSet.has(el.id) || el.locked) return el;
+      const patch = typeof patchOrBuilder === 'function' ? patchOrBuilder(el) : patchOrBuilder;
+      if (!patch || typeof patch !== 'object') return el;
+      changed = true;
+      return { ...el, ...patch };
+    });
+    if (changed) {
+      applyChange(nextEls, true);
+    }
   }, [applyChange]);
 
   const toggleLockSelected = useCallback(() => {
@@ -359,6 +425,9 @@ export function useElements(notify) {
     deleteSelected,
     rotateSelected,
     alignSelected,
+    bringToFront,
+    sendToBack,
+    updateSelectedProps,
     toggleLockSelected,
     selectAll,
     clearSelection,

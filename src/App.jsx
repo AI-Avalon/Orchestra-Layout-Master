@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useCallback } from 'react';
 import './App.css';
-import { DEFAULT_SHAPE_COLOR } from './constants/layout';
+import { DEFAULT_SHAPE_COLOR, GRID } from './constants/layout';
+import { computeAssetPixelSize } from './utils/manifest';
 import { buildPresetElements } from './utils/presetBuilder';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useToast } from './hooks/useToast';
@@ -21,6 +22,7 @@ import { Toast } from './components/shared/Toast';
 import { LoadingOverlay } from './components/shared/LoadingOverlay';
 import { ExportModal } from './components/modals/ExportModal';
 import { LoadModal } from './components/modals/LoadModal';
+import { ShareModal } from './components/modals/ShareModal';
 import { HelpModal } from './components/modals/HelpModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { DialogModal } from './components/modals/DialogModal';
@@ -61,6 +63,9 @@ export default function App() {
     deleteSelected,
     rotateSelected,
     alignSelected,
+    bringToFront,
+    sendToBack,
+    updateSelectedProps,
     toggleLockSelected,
     selectAll,
     clearSelection,
@@ -90,12 +95,17 @@ export default function App() {
     toggleSnap,
     showLabelBg,
     setShowLabelBg,
+    stageScale,
+    setStageScale,
+    showGuides,
+    setShowGuides,
     theme,
     toggleTheme,
     apiToken,
     setApiToken,
     dirty,
     markDirty,
+    saveLocation,
     lastSaved,
     busy,
     busyLabel,
@@ -105,12 +115,16 @@ export default function App() {
     cloudProjects,
     cloudLoading,
     cloudAvailable,
+    cloudBackend,
     refreshLocalProjects,
     refreshCloudProjects,
     save,
     loadProject,
     deleteProject,
     shareProject,
+    buildShareHashUrl,
+    exportBackupFile,
+    importBackupFile,
     createNewProject,
     resetCanvas,
     importUnderlayFile,
@@ -163,11 +177,20 @@ export default function App() {
   }, [handleGroupDragEnd, snap, markDirty]);
 
   const handleAddAsset = useCallback((asset) => {
-    addElement({ type: 'image', src: asset.src, label: asset.name });
+    const { w, h } = computeAssetPixelSize(asset.wMm, asset.hMm, stageScale);
+    addElement({ type: 'image', src: asset.src, label: asset.name, w, h });
     markDirty();
     if (isTabletOrSmaller) setTabletDrawerOpen(false);
     if (isMobile) setPanel(null);
-  }, [addElement, markDirty, isTabletOrSmaller, isMobile]);
+  }, [addElement, stageScale, markDirty, isTabletOrSmaller, isMobile]);
+
+  const handleDropAsset = useCallback((asset, x, y) => {
+    const { w, h } = computeAssetPixelSize(asset.wMm, asset.hMm, stageScale);
+    const nx = snap ? Math.round(x / GRID) * GRID : Math.round(x);
+    const ny = snap ? Math.round(y / GRID) * GRID : Math.round(y);
+    addElement({ type: 'image', src: asset.src, label: asset.name, x: nx, y: ny, w, h });
+    markDirty();
+  }, [addElement, stageScale, snap, markDirty]);
 
   const handleAddShape = useCallback((shapeType) => {
     addElement({ type: 'shape', shapeType, color: DEFAULT_SHAPE_COLOR });
@@ -213,13 +236,41 @@ export default function App() {
   }, [updateElement, markDirty]);
 
   const handleLoadPreset = useCallback((presetId) => {
-    const { elements, presetName } = buildPresetElements(presetId, allAssets);
+    const { elements, presetName, recommendedScale } = buildPresetElements(presetId, allAssets);
     if (elements.length === 0) return;
-    addElements(elements, `${presetName} を配置（${elements.length}点）`);
-    markDirty();
-    if (isTabletOrSmaller) setTabletDrawerOpen(false);
-    if (isMobile) setPanel(null);
-  }, [allAssets, addElements, markDirty, isTabletOrSmaller, isMobile]);
+
+    const closeAfterPreset = () => {
+      if (isTabletOrSmaller) setTabletDrawerOpen(false);
+      if (isMobile) setPanel(null);
+    };
+
+    if (elsRef.current.length === 0) {
+      addElements(elements, `${presetName} を配置（${elements.length}点）`);
+      if (recommendedScale) setStageScale(recommendedScale);
+      markDirty();
+      closeAfterPreset();
+      return;
+    }
+
+    setDialog({
+      kind: 'confirm',
+      title: `${presetName} を配置`,
+      message: '現在の配置を入れ替えますか？既存の図面に追加することもできます。',
+      confirmLabel: '入れ替え',
+      secondaryLabel: '追加',
+      onConfirm: () => {
+        addElements(elements, `${presetName} に変更（${elements.length}点）`, { replace: true });
+        if (recommendedScale) setStageScale(recommendedScale);
+        markDirty();
+        closeAfterPreset();
+      },
+      onSecondary: () => {
+        addElements(elements, `${presetName} を追加（${elements.length}点）`);
+        markDirty();
+        closeAfterPreset();
+      },
+    });
+  }, [allAssets, elsRef, addElements, setStageScale, markDirty, isTabletOrSmaller, isMobile]);
 
   const handleToggleFolder = useCallback((folder) => {
     setOpenFolders((prev) => ({ ...prev, [folder]: !prev[folder] }));
@@ -279,20 +330,6 @@ export default function App() {
       },
     });
   }, [resetCanvas]);
-
-  const handleShare = useCallback(async () => {
-    const res = await shareProject();
-    if (res?.ok && !res.copied && res.url) {
-      setDialog({
-        kind: 'copy',
-        title: '共有URLをコピー',
-        message: '自動コピーできない環境のため、下のURLをコピーしてください。',
-        inputLabel: '共有URL',
-        value: res.url,
-        onCopied: () => notify('共有URLをコピーしました'),
-      });
-    }
-  }, [shareProject, notify]);
 
   const handleCopyId = useCallback(async () => {
     try {
@@ -360,6 +397,7 @@ export default function App() {
         pname={pname}
         onPnameChange={setPname}
         dirty={dirty}
+        saveLocation={saveLocation}
         lastSaved={lastSaved}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -368,7 +406,7 @@ export default function App() {
         onNewProject={handleRequestNewProject}
         onOpenLoad={handleOpenLoad}
         onOpenExport={() => setPanel('export')}
-        onShare={handleShare}
+        onShare={() => setPanel('share')}
         onOpenSettings={() => setPanel('settings')}
         onOpenHelp={() => setPanel('help')}
         onReset={handleRequestReset}
@@ -405,6 +443,9 @@ export default function App() {
             onDuplicate={() => { duplicateSelected(); markDirty(); }}
             onRotate={(deg) => { rotateSelected(deg); markDirty(); }}
             onAlign={(mode) => { alignSelected(mode); markDirty(); }}
+            onBringToFront={() => { bringToFront(); markDirty(); }}
+            onSendToBack={() => { sendToBack(); markDirty(); }}
+            onUpdateProps={(patch) => { updateSelectedProps(patch); markDirty(); }}
             onToggleLock={() => { toggleLockSelected(); markDirty(); }}
             onDelete={() => { deleteSelected(); markDirty(); }}
           />
@@ -421,6 +462,8 @@ export default function App() {
             bgOp={bgOp}
             bgColor={bgColor}
             showLabelBg={showLabelBg}
+            showGuides={showGuides}
+            stageScale={stageScale}
             zoom={zoom}
             zoomIn={zoomIn}
             zoomOut={zoomOut}
@@ -432,6 +475,8 @@ export default function App() {
             onSetSelIds={setSelIds}
             onClearSelection={clearSelection}
             onOpenHelp={() => setPanel('help')}
+            onDropAsset={handleDropAsset}
+            onDropProjectFile={importBackupFile}
           />
 
           <CounterPopover
@@ -458,6 +503,8 @@ export default function App() {
             onBgColorChange={setBgColor}
             snap={snap}
             onToggleSnap={toggleSnap}
+            stageScale={stageScale}
+            onStageScaleChange={setStageScale}
             pid={pid}
             onCopyId={handleCopyId}
             zoom={zoom}
@@ -504,7 +551,7 @@ export default function App() {
             onRedo={() => { redo(); markDirty(); }}
             onNewProject={handleRequestNewProject}
             onOpenLoad={handleOpenLoad}
-            onShare={handleShare}
+            onShare={() => setPanel('share')}
             onOpenSettings={() => setPanel('settings')}
             onOpenHelp={() => setPanel('help')}
             onReset={handleRequestReset}
@@ -524,10 +571,25 @@ export default function App() {
           onClose={() => setPanel(null)}
           cloudLoading={cloudLoading}
           cloudAvailable={cloudAvailable}
+          cloudBackend={cloudBackend}
           cloudProjects={cloudProjects}
           localProjects={localProjects}
           onLoadProject={loadProject}
           onDeleteProject={handleRequestDeleteProject}
+          onImportBackupFile={importBackupFile}
+          onNotify={notify}
+        />
+      )}
+
+      {panel === 'share' && (
+        <ShareModal
+          onClose={() => setPanel(null)}
+          cloudAvailable={cloudAvailable === true}
+          cloudBackend={cloudBackend}
+          hasBg={Boolean(bg)}
+          onBuildShareHashUrl={buildShareHashUrl}
+          onExportBackupFile={exportBackupFile}
+          onShareCloud={shareProject}
           onNotify={notify}
         />
       )}
@@ -540,6 +602,7 @@ export default function App() {
         <SettingsModal
           onClose={() => setPanel(null)}
           cloudAvailable={cloudAvailable}
+          cloudBackend={cloudBackend}
           onTestConnection={refreshCloudProjects}
           apiToken={apiToken}
           onApiTokenChange={setApiToken}
@@ -547,6 +610,8 @@ export default function App() {
           onShowLabelBgChange={setShowLabelBg}
           snap={snap}
           onSnapChange={setSnap}
+          showGuides={showGuides}
+          onShowGuidesChange={setShowGuides}
           theme={theme}
           onToggleTheme={toggleTheme}
           pname={pname}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
 import { Stage, Layer, Rect, Transformer } from 'react-konva';
-import { A4_W, A4_H, DEFAULT_BG_COLOR } from '../../constants/layout';
+import { A4_W, A4_H, DEFAULT_BG_COLOR, DEFAULT_STAGE_SCALE } from '../../constants/layout';
 import { BgLayer } from './BgLayer';
 import { GridLayer } from './GridLayer';
 import { ElementShape, ElementLabel } from './ElementShape';
@@ -26,6 +26,8 @@ export function StageCanvas({
   bgOp,
   bgColor = DEFAULT_BG_COLOR,
   showLabelBg = true,
+  showGuides = true,
+  stageScale = DEFAULT_STAGE_SCALE,
   zoom = 1,
   zoomIn,
   zoomOut,
@@ -37,8 +39,12 @@ export function StageCanvas({
   onSetSelIds,
   onClearSelection,
   onOpenHelp,
+  onDropAsset,
+  onDropProjectFile,
 }) {
   const [isSelecting, setIsSelecting] = useState(false);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
 
   const itemsLayerRef = useRef(null);
   const labelsLayerRef = useRef(null);
@@ -49,6 +55,7 @@ export function StageCanvas({
   const nodeMapRef = useRef(new Map());
   const labelMapRef = useRef(new Map());
   const cleanupWindowListenersRef = useRef(null);
+  const cleanupPanListenersRef = useRef(null);
 
   const elsRef = useRef(els);
   elsRef.current = els;
@@ -56,6 +63,8 @@ export function StageCanvas({
   selIdSetRef.current = selIdSet;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const spacePressedRef = useRef(spacePressed);
+  spacePressedRef.current = spacePressed;
 
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -130,9 +139,39 @@ export function StageCanvas({
     overlayLayerRef.current?.batchDraw();
   }, [selIds, els]);
 
+  useEffect(() => {
+    const isTyping = () => {
+      const active = document.activeElement;
+      return Boolean(
+        active && (['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) || active.isContentEditable)
+      );
+    };
+    const onKeyDown = (e) => {
+      if (e.code === 'Space' && !e.repeat && !isTyping()) {
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e) => {
+      if (e.code === 'Space') {
+        setSpacePressed(false);
+      }
+    };
+    const onBlur = () => setSpacePressed(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
   useEffect(() => () => {
     cleanupWindowListenersRef.current?.();
     cleanupWindowListenersRef.current = null;
+    cleanupPanListenersRef.current?.();
+    cleanupPanListenersRef.current = null;
   }, []);
 
   const getStageCoords = useCallback((clientX, clientY) => {
@@ -145,6 +184,33 @@ export function StageCanvas({
       y: clampCoord((clientY - rect.top) / scale, A4_H),
     };
   }, [stageRef]);
+
+  const startPan = useCallback((startX, startY) => {
+    const container = containerRef?.current;
+    if (!container) return;
+    cleanupPanListenersRef.current?.();
+
+    const originScrollLeft = container.scrollLeft;
+    const originScrollTop = container.scrollTop;
+    setIsPanning(true);
+
+    const onMove = (ev) => {
+      container.scrollLeft = originScrollLeft - (ev.clientX - startX);
+      container.scrollTop = originScrollTop - (ev.clientY - startY);
+    };
+    const onUp = () => {
+      cleanupPanListenersRef.current?.();
+      cleanupPanListenersRef.current = null;
+      setIsPanning(false);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    cleanupPanListenersRef.current = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [containerRef]);
 
   const updateMarqueeRect = useCallback((box) => {
     const rectNode = selRectRef.current;
@@ -189,6 +255,12 @@ export function StageCanvas({
   }, []);
 
   const startMarquee = useCallback((e) => {
+    if (e.evt?.button === 1 || (e.evt?.button === 0 && spacePressedRef.current)) {
+      e.evt.preventDefault?.();
+      startPan(e.evt.clientX, e.evt.clientY);
+      return;
+    }
+
     const stage = e.target?.getStage?.();
     if (!stage || e.target !== stage) return;
 
@@ -234,7 +306,7 @@ export function StageCanvas({
       window.removeEventListener('touchend', onUp);
       window.removeEventListener('touchcancel', onUp);
     };
-  }, [finalizeSelection, getStageCoords, updateMarqueeRect]);
+  }, [finalizeSelection, getStageCoords, startPan, updateMarqueeRect]);
 
   const handleWheel = useCallback((e) => {
     if (e.evt?.ctrlKey || e.evt?.metaKey) {
@@ -254,10 +326,51 @@ export function StageCanvas({
     }
   }, [resetZoom]);
 
+  const handleContainerDragOver = useCallback((e) => {
+    const types = e.dataTransfer?.types || [];
+    if (types.includes('application/x-olm-asset') || types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  }, []);
+
+  const handleContainerDrop = useCallback((e) => {
+    const assetJson = e.dataTransfer?.getData('application/x-olm-asset');
+    if (assetJson) {
+      e.preventDefault();
+      try {
+        const asset = JSON.parse(assetJson);
+        const coords = getStageCoords(e.clientX, e.clientY);
+        if (asset?.src && coords) {
+          onDropAsset?.(asset, coords.x, coords.y);
+        }
+      } catch {
+        // Ignore malformed drag payload
+      }
+      return;
+    }
+
+    const file = e.dataTransfer?.files?.[0];
+    if (file && /\.json$/i.test(file.name)) {
+      e.preventDefault();
+      onDropProjectFile?.(file);
+    }
+  }, [getStageCoords, onDropAsset, onDropProjectFile]);
+
+  const panClass = isPanning ? ' panning' : spacePressed ? ' pan-ready' : '';
+
   return (
     <div
       ref={containerRef}
-      className={`canvas-wrap${isSelecting ? ' selecting' : ''}`}
+      className={`canvas-wrap${isSelecting ? ' selecting' : ''}${panClass}`}
+      onDragOver={handleContainerDragOver}
+      onDrop={handleContainerDrop}
+      onMouseDown={(e) => {
+        if (e.button === 1 || (e.button === 0 && spacePressedRef.current && e.target === containerRef?.current)) {
+          e.preventDefault();
+          startPan(e.clientX, e.clientY);
+        }
+      }}
     >
       <div
         className="canvas-frame"
@@ -286,7 +399,7 @@ export function StageCanvas({
               perfectDrawEnabled={false}
             />
             {bg && <BgLayer src={bg} opacity={bgOp} />}
-            <GridLayer ref={gridNodeRef} visible />
+            <GridLayer ref={gridNodeRef} visible showGuides={showGuides} stageScale={stageScale} />
           </Layer>
 
           <Layer ref={itemsLayerRef}>

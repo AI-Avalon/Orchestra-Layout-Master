@@ -142,7 +142,7 @@ export function MobileSheet({
                     }}
                   >
                     <Share2 size={15} strokeWidth={1.6} aria-hidden="true" />
-                    <span>共有リンク</span>
+                    <span>共有</span>
                   </button>
                   <button
                     type="button"

@@ -189,8 +189,9 @@ export async function exportToPDF(stageRef, projectName) {
     throw new Error('キャンバスが準備できていません');
   }
   const { jsPDF } = await import('jspdf');
+  const stageScale = stageRef.current.scaleX() || 1;
   const dataUrl = stageRef.current.toDataURL({
-    pixelRatio: 2,
+    pixelRatio: 2 / stageScale,
     mimeType: 'image/png',
     quality: 1,
   });
@@ -203,8 +204,9 @@ export function exportToJPEG(stageRef, projectName) {
   if (!stageRef?.current) {
     throw new Error('キャンバスが準備できていません');
   }
+  const stageScale = stageRef.current.scaleX() || 1;
   const dataUrl = stageRef.current.toDataURL({
-    pixelRatio: 2,
+    pixelRatio: 2 / stageScale,
     mimeType: 'image/jpeg',
     quality: 1,
   });
@@ -236,8 +238,9 @@ export function exportToPNG(stageRef, projectName, options = {}) {
         stageRef.current.batchDraw();
       }
     }
+    const stageScale = stageRef.current.scaleX() || 1;
     const dataUrl = stageRef.current.toDataURL({
-      pixelRatio,
+      pixelRatio: pixelRatio / stageScale,
       mimeType: 'image/png',
     });
     triggerDownload(dataUrl, `${sanitizeFilename(projectName)}.png`);

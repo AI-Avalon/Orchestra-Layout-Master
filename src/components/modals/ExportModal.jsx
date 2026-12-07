@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Presentation, FileText, Image, FileSpreadsheet } from 'lucide-react';
+import { Presentation, FileText, Image, FileSpreadsheet, FileJson } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 
 const FORMAT_ITEMS = [
@@ -8,6 +8,7 @@ const FORMAT_ITEMS = [
   { type: 'PNG', label: 'PNG (.png)', desc: '高解像度ラスター画像', Icon: Image },
   { type: 'JPEG', label: 'JPEG (.jpg)', desc: '軽量共有画像', Icon: Image },
   { type: 'EXCEL', label: 'Excel (.xlsx)', desc: '機材リスト集計表', Icon: FileSpreadsheet },
+  { type: 'OLM', label: '図面データ (.olm.json)', desc: '再編集・下絵込み共有', Icon: FileJson },
 ];
 
 export function ExportModal({ onClose, onExport }) {

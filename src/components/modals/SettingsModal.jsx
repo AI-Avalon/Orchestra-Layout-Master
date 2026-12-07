@@ -6,6 +6,7 @@ import { ModalShell } from './ModalShell';
 export function SettingsModal({
   onClose,
   cloudAvailable = null,
+  cloudBackend = null,
   onTestConnection,
   apiToken = '',
   onApiTokenChange,
@@ -13,6 +14,8 @@ export function SettingsModal({
   onShowLabelBgChange,
   snap = false,
   onSnapChange,
+  showGuides = true,
+  onShowGuidesChange,
   theme = 'light',
   onToggleTheme,
   pname = '',
@@ -55,14 +58,16 @@ export function SettingsModal({
           </span>
           <div>
             <div className="gh-status-title">
-              {isConnected ? 'クラウド同期が利用可能です' : 'ローカル保存モード'}
+              {isConnected
+                ? `クラウド同期が利用可能です（${cloudBackend === 'kv' ? 'Cloudflare KV' : 'GitHub'}）`
+                : 'ローカル保存モード'}
             </div>
             <div className="gh-status-detail">
               {isConnected ? (
                 <span>APIエンドポイントへ接続されています。</span>
               ) : (
                 <span>
-                  クラウド保存が未接続のため、この端末にのみ一時保存されます。認証が必要な場合はAPIトークンを設定してください。
+                  クラウド未接続のため端末内（IndexedDB）へ自動保存します。共有は「共有」からURLまたはファイルで行えます。
                 </span>
               )}
               {testMessage && <div>{testMessage}</div>}
@@ -108,6 +113,14 @@ export function SettingsModal({
               onChange={(e) => onSnapChange?.(e.target.checked)}
             />
             <span>50px グリッドにスナップ</span>
+          </label>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={Boolean(showGuides)}
+              onChange={(e) => onShowGuidesChange?.(e.target.checked)}
+            />
+            <span>舞台方向ガイド（下手・上手・客席・縮尺バー）</span>
           </label>
         </div>
       </section>

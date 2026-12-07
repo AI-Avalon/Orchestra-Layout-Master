@@ -25,6 +25,7 @@ export function Header({
   pname = '',
   onPnameChange,
   dirty = false,
+  saveLocation = 'none',
   lastSaved = null,
   canUndo = false,
   canRedo = false,
@@ -40,10 +41,16 @@ export function Header({
   onSave,
 }) {
   const savedTimeText = lastSaved ? fmtDate(lastSaved) : '';
-  const statusLabel = dirty ? '未保存' : '保存済';
+  const statusLabel = dirty
+    ? '未保存'
+    : saveLocation === 'cloud'
+      ? 'クラウド保存済'
+      : saveLocation === 'local'
+        ? '端末保存済'
+        : '保存済';
   const statusTitle = dirty
     ? (savedTimeText ? `未保存の変更あり（前回保存: ${savedTimeText}）` : '未保存の変更あり')
-    : (savedTimeText ? `保存済 (${savedTimeText})` : '保存済');
+    : (savedTimeText ? `${statusLabel} (${savedTimeText})` : statusLabel);
 
   return (
     <header className="olm-hdr">
@@ -153,8 +160,8 @@ export function Header({
               type="button"
               className="hbtn"
               onClick={onShare}
-              aria-label="共有リンクをコピー"
-              title="共有リンク"
+              aria-label="共有"
+              title="共有（URL・ファイル）"
             >
               <Share2 size={16} strokeWidth={1.6} aria-hidden="true" />
             </button>

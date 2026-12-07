@@ -9,7 +9,7 @@ import {
   Maximize2,
   ClipboardList,
 } from 'lucide-react';
-import { DEFAULT_BG_COLOR } from '../../constants/layout';
+import { DEFAULT_BG_COLOR, DEFAULT_STAGE_SCALE, STAGE_SCALES } from '../../constants/layout';
 
 export function StatusBar({
   bg,
@@ -20,6 +20,8 @@ export function StatusBar({
   onBgColorChange,
   snap = false,
   onToggleSnap,
+  stageScale = DEFAULT_STAGE_SCALE,
+  onStageScaleChange,
   pid = '',
   onCopyId,
   zoom = 1,
@@ -86,9 +88,19 @@ export function StatusBar({
       )}
 
       {!isMobile && (
-        <span className="stat-seg" aria-label="用紙サイズ A4 横">
-          A4 横
-        </span>
+        <select
+          className="stat-scale-select"
+          value={stageScale}
+          onChange={(e) => onStageScaleChange?.(e.target.value)}
+          aria-label="配置縮尺"
+          title="新規配置機材の縮尺"
+        >
+          {Object.values(STAGE_SCALES).map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
       )}
 
       {pid && (

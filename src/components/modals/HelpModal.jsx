@@ -20,10 +20,10 @@ export function HelpModal({ onClose }) {
             <span>基本操作</span>
           </h4>
           <ul>
-            <li><b>配置</b>: 左パネルの機材・文字・図形または編成プリセットをクリックして追加します。</li>
+            <li><b>配置</b>: 左パネルの機材・文字・図形・プリセットをクリック、またはパレットからキャンバスへドラッグ＆ドロップで追加します。</li>
             <li><b>選択・複数選択</b>: クリックで選択、ドラッグで範囲選択、Shift/Ctrlクリックで追加選択できます。</li>
-            <li><b>編集</b>: 配置済みアイテムをダブルクリックすると、ラベル名やテキストを編集できます。</li>
-            <li><b>下絵</b>: 左パネル下部からPDFまたは画像ファイルを読み込み、下部バーで濃度を調整できます。</li>
+            <li><b>編集</b>: 配置済みアイテムをダブルクリックすると、ラベル名やテキストを編集できます。上部バーで色・文字サイズ・前後順・整列も変更できます。</li>
+            <li><b>下絵・図面読込</b>: 左パネル下部からPDF/画像を読込、または `.olm.json` ファイルをキャンバスへドラッグ＆ドロップして開けます。</li>
           </ul>
         </section>
 
@@ -44,6 +44,7 @@ export function HelpModal({ onClose }) {
             <div className="sc-row"><kbd>L</kbd><span>位置ロック切替</span></div>
             <div className="sc-row"><kbd>G</kbd><span>50pxスナップ切替</span></div>
             <div className="sc-row"><kbd>矢印キー</kbd><span>1px移動（Shiftで10px）</span></div>
+            <div className="sc-row"><kbd>Space+ドラッグ</kbd><span>キャンバス移動（パン / 中ボタン可）</span></div>
             <div className="sc-row"><kbd>+ / - / 0</kbd><span>拡大 / 縮小 / 全体表示</span></div>
             <div className="sc-row"><kbd>[</kbd><span>左パネル開閉</span></div>
             <div className="sc-row"><kbd>?</kbd><span>操作ガイドを開く</span></div>
@@ -56,9 +57,9 @@ export function HelpModal({ onClose }) {
             <span>書き出し・保存</span>
           </h4>
           <ul>
-            <li><b>書き出し形式</b>: PowerPoint (.pptx)、PDF (.pdf)、PNG (.png)、JPEG (.jpg)、Excel (.xlsx) に対応しています。</li>
-            <li><b>PNG透過出力</b>: 書き出し画面のチェックを有効にすると、紙面背景色とグリッドを除いて透過PNGを書き出せます。</li>
-            <li><b>ステータス表示</b>: ヘッダーに現在の保存状態（保存済 / 未保存）が表示されます。</li>
+            <li><b>書き出し形式</b>: PowerPoint (.pptx)、PDF (.pdf)、PNG (.png)、JPEG (.jpg)、Excel (.xlsx)、図面データ (.olm.json) に対応しています。</li>
+            <li><b>共有と保存</b>: 共有モーダルからサーバー不要のURLハッシュ共有、`.olm.json` ファイル保存、クラウド短縮リンクを発行できます。</li>
+            <li><b>端末保存（IndexedDB）</b>: 編集内容は自動で端末内に保存され、ヘッダーに保存先と状態が表示されます。</li>
           </ul>
         </section>
 

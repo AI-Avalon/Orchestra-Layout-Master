@@ -498,7 +498,7 @@ textarea {
 
 .sb-tools {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
@@ -886,6 +886,15 @@ textarea {
 .canvas-wrap.selecting {
   touch-action: none;
   overflow: hidden;
+}
+
+.canvas-wrap.pan-ready {
+  cursor: grab;
+}
+
+.canvas-wrap.panning {
+  cursor: grabbing;
+  touch-action: none;
 }
 
 @media (min-width: 768px) {
@@ -1369,23 +1378,24 @@ textarea {
 
 .m-tools-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   margin-bottom: 10px;
 }
 
 .m-tools-row button {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   min-height: 44px;
-  padding: 8px;
+  padding: 6px 4px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2224,6 +2234,169 @@ textarea {
   font-size: 12px;
   color: var(--ink-2);
   word-break: break-word;
+}
+
+/* ─── 選択バー色・文字サイズ・ステータス縮尺 ─── */
+.sel-color-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sel-color-wrap:hover {
+  background: var(--surface-sub);
+}
+
+.sel-color {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sel-fs-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sel-fs-val {
+  min-width: 34px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.stat-scale-select {
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stat-scale-select:hover {
+  background: var(--surface-sub);
+  color: var(--ink);
+}
+
+.stat-scale-select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* ─── 共有・ファイル読込モーダル補助 ─── */
+.share-section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.share-section:first-of-type {
+  padding-top: 4px;
+}
+
+.share-section:last-of-type {
+  border-bottom: none;
+}
+
+.share-section h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.share-desc {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.share-url-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.share-url-row .modal-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-meta {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.share-note {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-sub);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.load-file-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.load-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-sub);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.load-file-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.load-file-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-3);
+  text-align: center;
 }
 
 @media (prefers-reduced-motion: reduce) {
