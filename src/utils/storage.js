@@ -3,10 +3,18 @@ export const THEME_KEY = 'olm-theme';
 export const CURRENT_PROJECT_KEY = 'olm-current-project-id';
 export const PROJECTS_LIST_KEY = 'olm-projects-list';
 export const HELP_SEEN_KEY = 'olm-v3';
+export const STAGE_SCALE_KEY = 'olm-stage-scale';
+export const STAGE_GUIDES_KEY = 'olm-stage-guides';
 
 const PROJECT_KEY_PREFIX = 'olm-project-';
 const MAX_LOCAL_PROJECTS = 20;
 const QUOTA_TRIM_LIMIT = 5;
+
+const IDB_NAME = 'olm-db';
+const IDB_VERSION = 1;
+const IDB_STORE = 'projects';
+
+let dbPromise = null;
 
 function isQuotaError(err) {
   return (
@@ -101,9 +109,6 @@ function writeProjectAndMeta(data, maxItems) {
   localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(nextList));
 }
 
-/**
- * Save a project to localStorage with quota eviction and bgImage stripping fallback.
- */
 export function saveLocalProject(data) {
   if (!data || !data.id) {
     return { ok: false, strippedBg: false };
@@ -118,7 +123,6 @@ export function saveLocalProject(data) {
     }
   }
 
-  // Retry 1: trim oldest local projects down to QUOTA_TRIM_LIMIT
   try {
     writeProjectAndMeta(data, QUOTA_TRIM_LIMIT);
     return { ok: true, strippedBg: false };
@@ -128,7 +132,6 @@ export function saveLocalProject(data) {
     }
   }
 
-  // Retry 2: strip bgImage on fallback copy
   if (data.bgImage) {
     try {
       const stripped = { ...data, bgImage: null };
@@ -159,4 +162,158 @@ export function removeLocalProject(id) {
     const updated = getLocalProjectsList().filter((p) => p && p.id !== id);
     localStorage.setItem(PROJECTS_LIST_KEY, JSON.stringify(updated));
   } catch {}
+}
+
+function openDatabase() {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        dbPromise = null;
+        resolve(null);
+      };
+    } catch {
+      dbPromise = null;
+      resolve(null);
+    }
+  });
+
+  return dbPromise;
+}
+
+function idbRequest(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveProjectOffline(data) {
+  if (!data || !data.id) {
+    return { ok: false, strippedBg: false, backend: null };
+  }
+
+  const record = {
+    ...data,
+    updatedAt: data.updatedAt || data.timestamp || new Date().toISOString(),
+  };
+
+  const db = await openDatabase();
+  if (db) {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      await idbRequest(tx.objectStore(IDB_STORE).put(record));
+      safeSet(CURRENT_PROJECT_KEY, record.id);
+      return { ok: true, strippedBg: false, backend: 'indexeddb' };
+    } catch {
+      // Fallback to localStorage below
+    }
+  }
+
+  const res = saveLocalProject(record);
+  return { ...res, backend: res.ok ? 'localstorage' : null };
+}
+
+export async function loadProjectOffline(id) {
+  if (!id) return null;
+
+  const db = await openDatabase();
+  if (db) {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const rec = await idbRequest(tx.objectStore(IDB_STORE).get(id));
+      if (rec) return rec;
+    } catch {
+      // Fallback to localStorage
+    }
+  }
+
+  const legacy = loadLocalProject(id);
+  if (legacy && db) {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      await idbRequest(tx.objectStore(IDB_STORE).put(legacy));
+    } catch {}
+  }
+  return legacy;
+}
+
+export async function removeProjectOffline(id) {
+  if (!id) return;
+  const db = await openDatabase();
+  if (db) {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      await idbRequest(tx.objectStore(IDB_STORE).delete(id));
+    } catch {}
+  }
+  removeLocalProject(id);
+}
+
+export async function listProjectsOffline() {
+  const byId = new Map();
+  const db = await openDatabase();
+
+  if (db) {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const all = await idbRequest(tx.objectStore(IDB_STORE).getAll());
+      if (Array.isArray(all)) {
+        for (const item of all) {
+          if (!item || typeof item.id !== 'string') continue;
+          byId.set(item.id, {
+            id: item.id,
+            name: item.name || '無題の図面',
+            timestamp: item.updatedAt || item.timestamp || null,
+            itemCount: Array.isArray(item.elements) ? item.elements.length : 0,
+            hasBg: Boolean(item.bgImage),
+          });
+        }
+      }
+    } catch {
+      // Continue with localStorage fallback
+    }
+  }
+
+  // Merge legacy localStorage projects (and migrate lazily)
+  const legacyList = getLocalProjectsList();
+  for (const meta of legacyList) {
+    if (!meta || typeof meta.id !== 'string' || byId.has(meta.id)) continue;
+    byId.set(meta.id, {
+      id: meta.id,
+      name: meta.name || '無題の図面',
+      timestamp: meta.timestamp || null,
+      itemCount: typeof meta.itemCount === 'number' ? meta.itemCount : 0,
+    });
+    if (db) {
+      const full = loadLocalProject(meta.id);
+      if (full) {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          await idbRequest(tx.objectStore(IDB_STORE).put(full));
+        } catch {}
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const tsA = a.timestamp ? Date.parse(a.timestamp) : NaN;
+    const tsB = b.timestamp ? Date.parse(b.timestamp) : NaN;
+    const validA = Number.isFinite(tsA);
+    const validB = Number.isFinite(tsB);
+    if (validA && validB) return tsB - tsA;
+    return (validB ? 1 : 0) - (validA ? 1 : 0);
+  });
 }

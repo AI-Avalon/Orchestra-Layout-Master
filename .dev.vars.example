@@ -1,23 +1,18 @@
 # Cloudflare Pages Functions 環境変数（ローカル開発用）
-# 使用方法: このファイルを .dev.vars にコピーして、実際の値を設定してください
+# 使用方法: このファイルを .dev.vars にコピーして、必要な値を設定してください。
+# （Cloudflare KV `LAYOUTS_KV` を wrangler.toml でバインドする場合は GitHub 変数は不要です）
 
-# GitHub Fine-grained Personal Access Token
-# - Resource owner: データ保存用リポジトリのオーナー
-# - Repository access: Only select repositories -> データ保存用専用リポジトリのみ選択
-# - Permissions: Repository permissions -> Contents: Read and write
-GH_TOKEN=github_pat_your_fine_grained_token_here
+# 任意: 共有リンクの有効期限（秒・60以上の整数。未設定なら無期限）
+# SHARE_TTL_SECONDS=2592000
 
-# GitHubユーザー名または組織名
-GH_OWNER=your-github-username
-
-# リポジトリ名 (データ保存用の専用プライベートリポジトリ推奨)
-GH_REPO=orchestra-layout-storage
-
-# 任意: API認証トークン（設定すると保存/削除/一覧/読込APIに認証を要求）
-# API_AUTH_TOKEN=your_random_secret_token_here
-
-# 任意: 読込API (load) にもAPI認証を要求する場合は true
+# 任意（推奨）: API 書き込み/一覧/削除の認証トークン（任意のランダム文字列）
+# API_AUTH_TOKEN=replace-with-long-random-secret
 # API_REQUIRE_AUTH_ON_LOAD=false
 
-# 任意: CORSで許可するオリジン（カンマ区切り。未設定時は同一オリジンのみ許可推奨）
-# ALLOWED_ORIGINS=http://localhost:5173,https://your-site.pages.dev
+# 任意: 同一オリジン以外からのアクセスを許可する場合のオリジン（カンマ区切り）
+# ALLOWED_ORIGINS=https://example.pages.dev
+
+# 任意（レガシー互換: KV 未設定時のみ使用）
+# GH_TOKEN=github_pat_your_fine_grained_token_here
+# GH_OWNER=your-github-username
+# GH_REPO=orchestra-layout-storage

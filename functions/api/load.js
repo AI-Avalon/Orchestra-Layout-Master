@@ -1,14 +1,15 @@
 import {
+  KV_KEY_PREFIX,
   buildContentsUrl,
   buildCorsHeaders,
   checkAuth,
   decodeBase64Utf8,
   fetchWithTimeout,
+  getStorageBackend,
   ghHeaders,
   isValidProjectId,
   jsonResponse,
   optionsResponse,
-  validateEnv,
 } from './_shared.js';
 
 export async function onRequestOptions({ request, env }) {
@@ -18,9 +19,10 @@ export async function onRequestOptions({ request, env }) {
 export async function onRequestGet(context) {
   const { env, request } = context;
   const headers = buildCorsHeaders(request, env, 'GET, OPTIONS');
+  const backend = getStorageBackend(env);
 
-  if (!validateEnv(env)) {
-    return jsonResponse({ ok: false, error: 'Server configuration error' }, 500, headers);
+  if (!backend) {
+    return jsonResponse({ ok: false, error: 'Server storage is not configured' }, 503, headers);
   }
 
   if (env.API_REQUIRE_AUTH_ON_LOAD === 'true') {
@@ -31,6 +33,20 @@ export async function onRequestGet(context) {
   const id = new URL(request.url).searchParams.get('id');
   if (!isValidProjectId(id)) {
     return jsonResponse({ error: 'Invalid ID' }, 400, headers);
+  }
+
+  if (backend === 'kv') {
+    try {
+      const raw = await env.LAYOUTS_KV.get(`${KV_KEY_PREFIX}${id}`, 'text');
+      if (!raw) {
+        return jsonResponse({ error: 'Not Found' }, 404, headers);
+      }
+      const parsed = JSON.parse(raw);
+      return jsonResponse(parsed, 200, headers);
+    } catch (err) {
+      console.error('Load API KV error:', err?.message);
+      return jsonResponse({ error: 'Failed to load project' }, 500, headers);
+    }
   }
 
   const url = buildContentsUrl(env, `layouts/${encodeURIComponent(id)}.json`);

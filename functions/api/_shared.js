@@ -2,9 +2,22 @@ export const PROJECT_ID_RE =
   /^(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 export const REPO_PART_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+export const KV_KEY_PREFIX = 'project:';
 
 const BG_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const BG_IMAGE_RE = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+export function hasKvBinding(env) {
+  return Boolean(
+    env &&
+      typeof env === 'object' &&
+      env.LAYOUTS_KV &&
+      typeof env.LAYOUTS_KV.get === 'function' &&
+      typeof env.LAYOUTS_KV.put === 'function' &&
+      typeof env.LAYOUTS_KV.list === 'function' &&
+      typeof env.LAYOUTS_KV.delete === 'function'
+  );
+}
 
 export function validateEnv(env) {
   if (!env || typeof env !== 'object') return false;
@@ -12,6 +25,20 @@ export function validateEnv(env) {
   if (typeof env.GH_OWNER !== 'string' || !REPO_PART_RE.test(env.GH_OWNER)) return false;
   if (typeof env.GH_REPO !== 'string' || !REPO_PART_RE.test(env.GH_REPO)) return false;
   return true;
+}
+
+export function getStorageBackend(env) {
+  if (hasKvBinding(env)) return 'kv';
+  if (validateEnv(env)) return 'github';
+  return null;
+}
+
+export function getKvTtl(env) {
+  const raw = env?.SHARE_TTL_SECONDS;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(raw);
+  if (Number.isInteger(num) && num >= 60) return num;
+  return null;
 }
 
 export function buildCorsHeaders(request, env, methods, extra = {}) {

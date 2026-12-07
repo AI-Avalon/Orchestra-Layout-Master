@@ -1,4 +1,10 @@
-import { DEFAULT_BG_COLOR, DEFAULT_PROJECT_NAME, DEFAULT_SHAPE_COLOR } from '../constants/layout.js';
+import {
+  DEFAULT_BG_COLOR,
+  DEFAULT_PROJECT_NAME,
+  DEFAULT_SHAPE_COLOR,
+  DEFAULT_STAGE_SCALE,
+  STAGE_SCALES,
+} from '../constants/layout.js';
 import { generateId } from './id.js';
 
 export const PROJECT_ID_RE = /^(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -135,6 +141,12 @@ export function sanitizeElement(el, idx = 0) {
       opacity,
       locked,
     };
+    if (typeof el.w === 'number' && Number.isFinite(el.w) && el.w >= 4 && el.w <= 2000) {
+      result.w = el.w;
+    }
+    if (typeof el.h === 'number' && Number.isFinite(el.h) && el.h >= 4 && el.h <= 2000) {
+      result.h = el.h;
+    }
     if (el.labelColor) {
       result.labelColor = sanitizeColor(el.labelColor, '#000000');
     }
@@ -209,6 +221,10 @@ export function validateProjectData(raw) {
       ? raw.bgColor.trim()
       : DEFAULT_BG_COLOR;
 
+  const rawScale = raw.settings && typeof raw.settings === 'object' ? raw.settings.stageScale : null;
+  const stageScale =
+    typeof rawScale === 'string' && STAGE_SCALES[rawScale] ? rawScale : DEFAULT_STAGE_SCALE;
+
   const settings = {
     showLabelBg:
       raw.settings && typeof raw.settings === 'object' && raw.settings.showLabelBg !== undefined
@@ -216,6 +232,11 @@ export function validateProjectData(raw) {
         : true,
     snap:
       raw.settings && typeof raw.settings === 'object' ? Boolean(raw.settings.snap) : false,
+    stageScale,
+    showGuides:
+      raw.settings && typeof raw.settings === 'object' && raw.settings.showGuides !== undefined
+        ? Boolean(raw.settings.showGuides)
+        : true,
   };
 
   const validated = {

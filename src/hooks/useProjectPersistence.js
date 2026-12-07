@@ -5,23 +5,30 @@ import {
   MAX_UNDERLAY_EDGE,
   DEFAULT_BG_COLOR,
   DEFAULT_PROJECT_NAME,
+  DEFAULT_STAGE_SCALE,
+  STAGE_SCALES,
 } from '../constants/layout';
 import { generateId } from '../utils/id';
 import {
   API_TOKEN_KEY,
   THEME_KEY,
   CURRENT_PROJECT_KEY,
+  STAGE_SCALE_KEY,
+  STAGE_GUIDES_KEY,
   safeGet,
   safeSet,
   safeSessionGet,
   safeSessionSet,
-  getLocalProjectsList,
-  saveLocalProject,
-  removeLocalProject,
+  saveProjectOffline,
+  loadProjectOffline,
+  removeProjectOffline,
+  listProjectsOffline,
 } from '../utils/storage';
 import { validateProjectData, isValidProjectId } from '../utils/validation';
 import { parseManifest } from '../utils/manifest';
 import { classifyUnderlayFile, compressImage, pdfToImage } from '../utils/media';
+import { encodeLayoutToHash, decodeLayoutFromHash } from '../utils/urlShare';
+import { exportProjectFile, readProjectFile } from '../utils/projectFile';
 import {
   exportToPPTX,
   exportToExcel,
@@ -68,24 +75,36 @@ export function useProjectPersistence({
   const [bgColor, setBgColorRaw] = useState(DEFAULT_BG_COLOR);
   const [snap, setSnapRaw] = useState(false);
   const [showLabelBg, setShowLabelBgRaw] = useState(true);
+  const [stageScale, setStageScaleRaw] = useState(() => {
+    const saved = safeGet(STAGE_SCALE_KEY, DEFAULT_STAGE_SCALE);
+    return STAGE_SCALES[saved] ? saved : DEFAULT_STAGE_SCALE;
+  });
+  const [showGuides, setShowGuidesRaw] = useState(() => {
+    const saved = safeGet(STAGE_GUIDES_KEY, '1');
+    return saved !== '0';
+  });
   const [theme, setTheme] = useState(() => safeGet(THEME_KEY, 'light') || 'light');
   const [apiToken, setApiTokenState] = useState(() => safeSessionGet(API_TOKEN_KEY, '') || '');
 
   const [dirty, setDirty] = useState(false);
+  const [saveLocation, setSaveLocation] = useState('none'); // 'none' | 'local' | 'cloud'
   const [lastSaved, setLastSaved] = useState(null);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('処理中…');
   const [manifest, setManifest] = useState(null);
-  const [localProjects, setLocalProjects] = useState(() => getLocalProjectsList());
+  const [localProjects, setLocalProjects] = useState([]);
   const [cloudProjects, setCloudProjects] = useState([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudAvailable, setCloudAvailable] = useState(null);
+  const [cloudBackend, setCloudBackend] = useState(null); // 'kv' | 'github' | null
 
   const suppressDirtyRef = useRef(false);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const apiTokenRef = useRef(apiToken);
   apiTokenRef.current = apiToken;
+  const cloudAvailableRef = useRef(cloudAvailable);
+  cloudAvailableRef.current = cloudAvailable;
 
   const { folders: assets, flat: allAssets } = useMemo(
     () => parseManifest(manifest),
@@ -98,6 +117,14 @@ export function useProjectPersistence({
     }
     safeSet(THEME_KEY, theme);
   }, [theme]);
+
+  useEffect(() => {
+    safeSet(STAGE_SCALE_KEY, stageScale);
+  }, [stageScale]);
+
+  useEffect(() => {
+    safeSet(STAGE_GUIDES_KEY, showGuides ? '1' : '0');
+  }, [showGuides]);
 
   const setApiToken = useCallback((nextToken) => {
     const normalized = typeof nextToken === 'string' ? nextToken : '';
@@ -155,6 +182,23 @@ export function useProjectPersistence({
     markDirty();
   }, [markDirty]);
 
+  const setStageScale = useCallback((val) => {
+    if (STAGE_SCALES[val]) {
+      setStageScaleRaw(val);
+      markDirty();
+    }
+  }, [markDirty]);
+
+  const setShowGuides = useCallback((val) => {
+    setShowGuidesRaw(Boolean(val));
+    markDirty();
+  }, [markDirty]);
+
+  const toggleGuides = useCallback(() => {
+    setShowGuidesRaw((prev) => !prev);
+    markDirty();
+  }, [markDirty]);
+
   const getApiHeaders = useCallback((extra = {}) => {
     const headers = { ...extra };
     const token = apiTokenRef.current?.trim();
@@ -164,8 +208,10 @@ export function useProjectPersistence({
     return headers;
   }, []);
 
-  const refreshLocalProjects = useCallback(() => {
-    setLocalProjects(getLocalProjectsList());
+  const refreshLocalProjects = useCallback(async () => {
+    const list = await listProjectsOffline();
+    setLocalProjects(list);
+    return list;
   }, []);
 
   const refreshCloudProjects = useCallback(async () => {
@@ -192,6 +238,52 @@ export function useProjectPersistence({
     }
   }, [getApiHeaders]);
 
+  const buildCurrentProjectData = useCallback(() => ({
+    id: pid,
+    name: pname,
+    elements: elsRef.current,
+    bgImage: bg,
+    bgOpacity: bgOp,
+    bgColor,
+    timestamp: new Date().toISOString(),
+    settings: { showLabelBg, snap, stageScale, showGuides },
+  }), [pid, pname, elsRef, bg, bgOp, bgColor, showLabelBg, snap, stageScale, showGuides]);
+
+  const applyLoadedProject = useCallback((validated, targetId, { closeModal, sourceLabel } = {}) => {
+    const finalId = validated.id || targetId || generateId();
+    const targetName = validated.name || DEFAULT_PROJECT_NAME;
+
+    suppressDirtyRef.current = true;
+    replaceAllElements(validated.elements || []);
+    setBgRaw(validated.bgImage || null);
+    setBgOpRaw(validated.bgOpacity ?? 0.4);
+    setBgColorRaw(validated.bgColor || DEFAULT_BG_COLOR);
+    setPnameRaw(targetName);
+    setPid(finalId);
+    if (validated.settings) {
+      setShowLabelBgRaw(validated.settings.showLabelBg ?? true);
+      setSnapRaw(validated.settings.snap ?? false);
+      if (validated.settings.stageScale && STAGE_SCALES[validated.settings.stageScale]) {
+        setStageScaleRaw(validated.settings.stageScale);
+      }
+      if (validated.settings.showGuides !== undefined) {
+        setShowGuidesRaw(Boolean(validated.settings.showGuides));
+      }
+    }
+    setDirty(false);
+    setLastSaved(validated.timestamp ? new Date(validated.timestamp) : null);
+    safeSet(CURRENT_PROJECT_KEY, finalId);
+    closeModal?.();
+    if (sourceLabel) {
+      notify?.(`「${targetName}」を${sourceLabel}から開きました`);
+    } else {
+      notify?.(`「${targetName}」を開きました`);
+    }
+    queueMicrotask(() => {
+      suppressDirtyRef.current = false;
+    });
+  }, [notify, replaceAllElements]);
+
   const save = useCallback(async (silent = false) => {
     if (!silent) {
       setBusyLabel('保存中…');
@@ -199,36 +291,34 @@ export function useProjectPersistence({
     }
 
     try {
-      const data = {
-        id: pid,
-        name: pname,
-        elements: elsRef.current,
-        bgImage: bg,
-        bgOpacity: bgOp,
-        bgColor,
-        timestamp: new Date().toISOString(),
-        settings: { showLabelBg, snap },
-      };
+      const data = buildCurrentProjectData();
+      const localRes = await saveProjectOffline(data);
+      const localOk = Boolean(localRes?.ok);
+      const strippedBg = Boolean(localRes?.strippedBg);
+      await refreshLocalProjects();
 
-      let localOk = false;
-      let quotaExceeded = false;
-      try {
-        const localRes = saveLocalProject(data);
-        if (typeof localRes === 'object' && localRes !== null) {
-          localOk = !!localRes.ok;
-          quotaExceeded = !!localRes.quotaExceeded;
-        } else {
-          localOk = !!localRes;
+      // When cloud backend is confirmed unavailable, skip unnecessary network POST
+      if (cloudAvailableRef.current === false) {
+        if (localOk) {
+          setDirty(false);
+          setSaveLocation('local');
+          setLastSaved(new Date());
+          if (!silent) {
+            notify?.(
+              strippedBg
+                ? '端末の容量制限のため下絵を除きこの端末に保存しました'
+                : 'この端末（ブラウザ）に保存しました'
+            );
+          }
+          return true;
         }
-      } catch (err) {
-        if (err?.name === 'QuotaExceededError' || err?.code === 22) {
-          quotaExceeded = true;
-        }
+        if (!silent) notify?.('この端末への保存に失敗しました', 'err');
+        return false;
       }
-      refreshLocalProjects();
 
       let cloudOk = false;
       let status = 0;
+      let respBackend = null;
       try {
         const res = await fetch('/api/save', {
           method: 'POST',
@@ -238,7 +328,8 @@ export function useProjectPersistence({
         status = res.status;
         if (res.ok && isJsonResponse(res)) {
           const json = await res.json();
-          cloudOk = !!json?.ok;
+          cloudOk = Boolean(json?.ok);
+          respBackend = json?.backend || null;
         }
       } catch {
         cloudOk = false;
@@ -246,15 +337,16 @@ export function useProjectPersistence({
 
       if (cloudOk) {
         setDirty(false);
+        setSaveLocation('cloud');
         setCloudAvailable(true);
+        if (respBackend) setCloudBackend(respBackend);
         setLastSaved(new Date());
-        safeSet(CURRENT_PROJECT_KEY, pid);
         window.history.replaceState({}, '', `?id=${encodeURIComponent(pid)}`);
         if (!silent) {
           notify?.(
-            quotaExceeded
-              ? 'クラウドに保存しました（端末の保存容量が上限に達しています）'
-              : '保存しました'
+            respBackend === 'kv'
+              ? 'クラウド（KV）に保存しました'
+              : 'クラウドに保存しました'
           );
         }
         return true;
@@ -262,31 +354,35 @@ export function useProjectPersistence({
 
       if (status === 401) {
         setCloudAvailable(false);
-        if (!silent) notify?.('認証エラー: APIトークンを確認してください', 'err');
+        if (localOk) {
+          setDirty(false);
+          setSaveLocation('local');
+          setLastSaved(new Date());
+        }
+        if (!silent) notify?.('認証エラー: APIトークンを確認してください（端末には保存済）', 'err');
       } else if (status === 409) {
         if (!silent) notify?.('保存が競合しました。再読み込みして確認してください', 'err');
       } else if (status === 413) {
-        if (!silent) notify?.('データサイズが上限を超えています', 'err');
+        if (!silent) notify?.('データサイズが上限（5MB）を超えています', 'err');
       } else {
         setCloudAvailable(false);
-        if (!silent) {
-          if (quotaExceeded) {
-            notify?.('保存に失敗しました（クラウド未接続・端末の保存容量不足）', 'err');
-          } else if (localOk) {
-            notify?.('GitHub保存に失敗（この端末には一時保存済）。接続設定を確認してください。', 'err');
-          } else {
-            notify?.('保存に失敗しました', 'err');
-          }
+        if (localOk) {
+          setDirty(false);
+          setSaveLocation('local');
+          setLastSaved(new Date());
+          if (!silent) notify?.('この端末に保存しました（クラウド未接続）');
+          return true;
         }
+        if (!silent) notify?.('保存に失敗しました', 'err');
       }
-      return false;
+      return localOk;
     } catch {
-      if (!silent) notify?.('保存エラー', 'err');
+      if (!silent) notify?.('保存エラーが発生しました', 'err');
       return false;
     } finally {
       if (!silent) setBusy(false);
     }
-  }, [pid, pname, elsRef, bg, bgOp, bgColor, showLabelBg, snap, getApiHeaders, refreshLocalProjects, notify]);
+  }, [buildCurrentProjectData, getApiHeaders, notify, pid, refreshLocalProjects]);
 
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -302,6 +398,7 @@ export function useProjectPersistence({
     setBusy(true);
     try {
       let raw = null;
+      let loadedFromCloud = false;
 
       try {
         const res = await fetch(`/api/load?id=${encodeURIComponent(trimmed)}`, {
@@ -309,23 +406,17 @@ export function useProjectPersistence({
         });
         if (res.ok && isJsonResponse(res)) {
           raw = await res.json();
+          loadedFromCloud = true;
           setCloudAvailable(true);
         } else if (res.status === 401) {
           setCloudAvailable(false);
         }
       } catch {
-        // Fallback to local storage
+        // Fallback to offline storage
       }
 
       if (!raw) {
-        const localStr = safeGet(`olm-project-${trimmed}`);
-        if (typeof localStr === 'string' && localStr) {
-          try {
-            raw = JSON.parse(localStr);
-          } catch {
-            raw = null;
-          }
-        }
+        raw = await loadProjectOffline(trimmed);
       }
 
       if (!raw) {
@@ -345,43 +436,27 @@ export function useProjectPersistence({
         return false;
       }
 
-      const targetId = validated.id || trimmed;
-      const targetName = validated.name || DEFAULT_PROJECT_NAME;
-
-      suppressDirtyRef.current = true;
-      replaceAllElements(validated.elements || []);
-      setBgRaw(validated.bgImage || null);
-      setBgOpRaw(validated.bgOpacity ?? 0.4);
-      setBgColorRaw(validated.bgColor || DEFAULT_BG_COLOR);
-      setPnameRaw(targetName);
-      setPid(targetId);
-      if (validated.settings) {
-        setShowLabelBgRaw(validated.settings.showLabelBg ?? true);
-        setSnapRaw(validated.settings.snap ?? false);
-      }
-      setDirty(false);
-      setLastSaved(validated.timestamp ? new Date(validated.timestamp) : null);
-      safeSet(CURRENT_PROJECT_KEY, targetId);
-      window.history.replaceState({}, '', `?id=${encodeURIComponent(targetId)}`);
-      closeModal?.();
-      notify?.(`「${targetName}」を開きました`);
-      queueMicrotask(() => {
-        suppressDirtyRef.current = false;
-      });
+      setSaveLocation(loadedFromCloud ? 'cloud' : 'local');
+      applyLoadedProject(validated, trimmed, { closeModal });
+      window.history.replaceState({}, '', `?id=${encodeURIComponent(validated.id || trimmed)}`);
       return true;
     } catch {
-      notify?.('読込エラー', 'err');
+      notify?.('読込エラーが発生しました', 'err');
       return false;
     } finally {
       setBusy(false);
     }
-  }, [getApiHeaders, notify, replaceAllElements]);
+  }, [applyLoadedProject, getApiHeaders, notify]);
 
   const loadProjectRef = useRef(loadProject);
   loadProjectRef.current = loadProject;
+  const applyLoadedRef = useRef(applyLoadedProject);
+  applyLoadedRef.current = applyLoadedProject;
 
   useEffect(() => {
     const controller = new AbortController();
+
+    refreshLocalProjects();
 
     fetch(`${SVG_BASE}/manifest.json`, { signal: controller.signal })
       .then((res) => {
@@ -401,24 +476,47 @@ export function useProjectPersistence({
       headers: getApiHeaders(),
       signal: controller.signal,
     })
-      .then((res) => {
-        setCloudAvailable(res.ok && isJsonResponse(res));
+      .then(async (res) => {
+        if (res.ok && isJsonResponse(res)) {
+          const info = await res.json().catch(() => null);
+          setCloudAvailable(Boolean(info?.ok ?? true));
+          setCloudBackend(info?.backend || null);
+        } else {
+          setCloudAvailable(false);
+          setCloudBackend(null);
+        }
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') {
           setCloudAvailable(false);
+          setCloudBackend(null);
         }
       });
 
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
     const urlId = typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('id')
       : null;
-    if (urlId) {
+
+    if (hash && (hash.startsWith('#d=') || hash.startsWith('#u='))) {
+      decodeLayoutFromHash(hash)
+        .then((decoded) => {
+          if (decoded) {
+            setSaveLocation('none');
+            applyLoadedRef.current(decoded, generateId(), { sourceLabel: '共有URL' });
+          } else {
+            notify?.('共有URLのデータが破損しているか上限を超えています', 'err');
+          }
+        })
+        .catch(() => {
+          notify?.('共有URLの復元に失敗しました', 'err');
+        });
+    } else if (urlId) {
       loadProjectRef.current(urlId);
     }
 
     return () => controller.abort();
-  }, [getApiHeaders]);
+  }, [getApiHeaders, notify, refreshLocalProjects]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -461,28 +559,34 @@ export function useProjectPersistence({
       }
     }
 
-    removeLocalProject(id);
-    refreshLocalProjects();
+    await removeProjectOffline(id);
+    await refreshLocalProjects();
     if (source === 'local') {
-      notify?.('ローカル保存を削除しました');
+      notify?.('端末の保存を削除しました');
     }
 
     return cloudDeleted;
   }, [getApiHeaders, notify, refreshLocalProjects]);
 
+  const buildShareHashUrl = useCallback(async () => {
+    const data = buildCurrentProjectData();
+    const hash = await encodeLayoutToHash(data);
+    const url = `${window.location.origin}${window.location.pathname}${hash}`;
+    return { url, hasBg: Boolean(data.bgImage), length: url.length };
+  }, [buildCurrentProjectData]);
+
   const shareProject = useCallback(async () => {
     const ok = await save(true);
     const url = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(pid)}`;
 
-    if (!ok) {
-      notify?.('保存に失敗したため共有URLを作成できませんでした', 'err');
+    if (!ok || cloudAvailableRef.current === false) {
       return { ok: false, copied: false, url };
     }
 
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
-        notify?.('共有URLをコピーしました');
+        notify?.('クラウド共有URLをコピーしました');
         return { ok: true, copied: true, url };
       }
     } catch {
@@ -491,6 +595,32 @@ export function useProjectPersistence({
 
     return { ok: true, copied: false, url };
   }, [save, pid, notify]);
+
+  const exportBackupFile = useCallback(() => {
+    const data = buildCurrentProjectData();
+    exportProjectFile(data);
+    notify?.('図面ファイル (.olm.json) を保存しました');
+  }, [buildCurrentProjectData, notify]);
+
+  const importBackupFile = useCallback(async (file, { closeModal } = {}) => {
+    setBusyLabel('図面ファイルを読込中…');
+    setBusy(true);
+    try {
+      const validated = await readProjectFile(file);
+      setSaveLocation('none');
+      applyLoadedProject(validated, validated.id, {
+        closeModal,
+        sourceLabel: 'ファイル',
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+      return true;
+    } catch (err) {
+      notify?.(err?.message || '図面ファイルの読み込みに失敗しました', 'err');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [applyLoadedProject, notify]);
 
   const createNewProject = useCallback(() => {
     const nextId = generateId();
@@ -502,6 +632,7 @@ export function useProjectPersistence({
     setBgOpRaw(0.4);
     setBgColorRaw(DEFAULT_BG_COLOR);
     setDirty(false);
+    setSaveLocation('none');
     setLastSaved(null);
     safeSet(CURRENT_PROJECT_KEY, nextId);
     window.history.replaceState({}, '', `?id=${encodeURIComponent(nextId)}`);
@@ -518,6 +649,7 @@ export function useProjectPersistence({
     setBgOpRaw(0.4);
     setBgColorRaw(DEFAULT_BG_COLOR);
     setDirty(false);
+    setSaveLocation('none');
     notify?.('図面を全消去しました');
     queueMicrotask(() => {
       suppressDirtyRef.current = false;
@@ -561,6 +693,11 @@ export function useProjectPersistence({
   }, [markDirty, notify]);
 
   const exportAs = useCallback(async (type, options = {}) => {
+    if (type === 'OLM') {
+      exportBackupFile();
+      return true;
+    }
+
     setBusyLabel(`${type} を書き出し中…`);
     setBusy(true);
 
@@ -569,7 +706,7 @@ export function useProjectPersistence({
     const prevBgVisible = bgRect ? bgRect.visible() : null;
     const prevGridVisible = gridNode ? gridNode.visible() : null;
 
-    const isTransparentPng = type === 'PNG' && !!options.transparent;
+    const isTransparentPng = type === 'PNG' && Boolean(options.transparent);
     const hideGrid = options.includeGrid !== undefined
       ? !options.includeGrid
       : isTransparentPng;
@@ -619,7 +756,7 @@ export function useProjectPersistence({
       }
       setBusy(false);
     }
-  }, [bgRectRef, gridNodeRef, clearSelection, stageRef, pname, elsRef, bg, bgColor, notify]);
+  }, [bgRectRef, gridNodeRef, clearSelection, exportBackupFile, stageRef, pname, elsRef, bg, bgColor, notify]);
 
   return {
     pid,
@@ -637,6 +774,11 @@ export function useProjectPersistence({
     toggleSnap,
     showLabelBg,
     setShowLabelBg,
+    stageScale,
+    setStageScale,
+    showGuides,
+    setShowGuides,
+    toggleGuides,
     theme,
     setTheme,
     toggleTheme,
@@ -644,6 +786,7 @@ export function useProjectPersistence({
     setApiToken,
     dirty,
     markDirty,
+    saveLocation,
     lastSaved,
     busy,
     busyLabel,
@@ -654,12 +797,16 @@ export function useProjectPersistence({
     cloudProjects,
     cloudLoading,
     cloudAvailable,
+    cloudBackend,
     refreshLocalProjects,
     refreshCloudProjects,
     save,
     loadProject,
     deleteProject,
     shareProject,
+    buildShareHashUrl,
+    exportBackupFile,
+    importBackupFile,
     createNewProject,
     resetCanvas,
     importUnderlayFile,

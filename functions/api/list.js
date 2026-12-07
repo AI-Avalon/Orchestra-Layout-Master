@@ -1,17 +1,30 @@
 import {
+  KV_KEY_PREFIX,
   buildContentsUrl,
   buildCorsHeaders,
   checkAuth,
   fetchWithTimeout,
+  getStorageBackend,
   ghHeaders,
   isValidProjectId,
   jsonResponse,
   optionsResponse,
-  validateEnv,
 } from './_shared.js';
 
 const MAX_LIST_ITEMS = 40;
 const MAX_RAW_FILE_BYTES = 1_000_000;
+
+function sortByTimestampDesc(list) {
+  list.sort((a, b) => {
+    const tsA = a.timestamp ? Date.parse(a.timestamp) : NaN;
+    const tsB = b.timestamp ? Date.parse(b.timestamp) : NaN;
+    const validA = Number.isFinite(tsA);
+    const validB = Number.isFinite(tsB);
+    if (validA && validB) return tsB - tsA;
+    return (validB ? 1 : 0) - (validA ? 1 : 0);
+  });
+  return list;
+}
 
 export async function onRequestOptions({ request, env }) {
   return optionsResponse(request, env, 'GET, OPTIONS');
@@ -24,8 +37,9 @@ export async function onRequestGet(context) {
     'Cache-Control': cacheControl,
   });
 
-  if (!validateEnv(env)) {
-    return jsonResponse({ ok: false, error: 'Server configuration error' }, 500, headers);
+  const backend = getStorageBackend(env);
+  if (!backend) {
+    return jsonResponse({ ok: false, backend: null, error: 'Server storage is not configured' }, 503, headers);
   }
 
   const authError = checkAuth(request, env, headers);
@@ -34,14 +48,45 @@ export async function onRequestGet(context) {
   const checkOnly = new URL(request.url).searchParams.get('check') === '1';
 
   try {
+    if (backend === 'kv') {
+      if (checkOnly) {
+        return jsonResponse({ ok: true, backend: 'kv' }, 200, headers);
+      }
+
+      const listed = await env.LAYOUTS_KV.list({ prefix: KV_KEY_PREFIX, limit: 100 });
+      const keys = Array.isArray(listed?.keys) ? listed.keys : [];
+      const projectList = [];
+
+      for (const entry of keys) {
+        if (!entry || typeof entry.name !== 'string' || !entry.name.startsWith(KV_KEY_PREFIX)) {
+          continue;
+        }
+        const id = entry.name.slice(KV_KEY_PREFIX.length);
+        if (!isValidProjectId(id)) continue;
+        const meta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+        projectList.push({
+          id,
+          name: typeof meta.name === 'string' && meta.name ? meta.name : id,
+          timestamp:
+            (typeof meta.timestamp === 'string' && meta.timestamp) ||
+            (typeof meta.updatedAt === 'string' && meta.updatedAt) ||
+            null,
+          itemCount: typeof meta.itemCount === 'number' ? meta.itemCount : null,
+          size: typeof meta.size === 'number' ? meta.size : undefined,
+        });
+      }
+
+      return jsonResponse(sortByTimestampDesc(projectList), 200, headers);
+    }
+
     if (checkOnly) {
       const checkUrl = buildContentsUrl(env, 'layouts?per_page=1');
       const checkRes = await fetchWithTimeout(checkUrl, { headers: ghHeaders(env) });
       if (checkRes.status === 200 || checkRes.status === 404) {
-        return jsonResponse({ ok: true }, 200, headers);
+        return jsonResponse({ ok: true, backend: 'github' }, 200, headers);
       }
       console.error('List API check upstream error:', checkRes.status);
-      return jsonResponse({ ok: false, error: 'Upstream storage error' }, 502, headers);
+      return jsonResponse({ ok: false, backend: 'github', error: 'Upstream storage error' }, 502, headers);
     }
 
     const url = buildContentsUrl(env, 'layouts');
@@ -111,16 +156,7 @@ export async function onRequestGet(context) {
       })
     );
 
-    projectList.sort((a, b) => {
-      const tsA = a.timestamp ? Date.parse(a.timestamp) : NaN;
-      const tsB = b.timestamp ? Date.parse(b.timestamp) : NaN;
-      const validA = Number.isFinite(tsA);
-      const validB = Number.isFinite(tsB);
-      if (validA && validB) return tsB - tsA;
-      return (validB ? 1 : 0) - (validA ? 1 : 0);
-    });
-
-    return jsonResponse(projectList, 200, headers);
+    return jsonResponse(sortByTimestampDesc(projectList), 200, headers);
   } catch (err) {
     console.error('List API error:', err?.message);
     return jsonResponse({ error: 'Failed to fetch project list' }, 500, headers);
