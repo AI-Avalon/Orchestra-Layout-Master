@@ -55,8 +55,8 @@
   --line: #323742;
   --line-strong: #686E7A;
   --ink: #F4F4F5;
-  --ink-2: #C4C7CE;
-  --ink-3: #9CA0AA;
+  --ink-2: #E4E4E7;
+  --ink-3: #A8ADB8;
   --accent: #F59E0B;
   --accent-h: #D97706;
   --accent-soft: #2E2412;
@@ -491,6 +491,12 @@ textarea {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
+@media (min-width: 1200px) {
+  .stat-id-wrap {
+    max-width: 300px;
+  }
+}
+
 .sb-clear:hover {
   background: var(--danger-soft);
   color: var(--danger);
@@ -767,10 +773,8 @@ textarea {
 
 .preset-desc {
   font-size: 11px;
+  line-height: 1.35;
   color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .preset-people {
@@ -988,6 +992,12 @@ textarea {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
+@media (min-width: 1200px) {
+  .stat-id-wrap {
+    max-width: 300px;
+  }
+}
+
 .stat-seg:hover {
   background: var(--surface-sub);
   color: var(--ink);
@@ -1070,6 +1080,12 @@ textarea {
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+@media (min-width: 1200px) {
+  .stat-id-wrap {
+    max-width: 300px;
+  }
 }
 
 .stat-id-wrap:hover {
@@ -2003,7 +2019,11 @@ textarea {
   border-radius: var(--r-sm);
   background: var(--surface);
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: border-color 0.12s ease;
+}
+
+[data-theme="dark"] .toggle-row {
+  background: var(--surface-sub);
 }
 
 .toggle-row:hover {
@@ -2397,6 +2417,12 @@ textarea {
   font-size: 11px;
   color: var(--ink-3);
   text-align: center;
+}
+
+html.theme-switching .olm *,
+html.theme-switching .olm *::before,
+html.theme-switching .olm *::after {
+  transition-duration: 0.01ms;
 }
 
 @media (prefers-reduced-motion: reduce) {

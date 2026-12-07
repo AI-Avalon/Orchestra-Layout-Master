@@ -113,7 +113,15 @@ export function useProjectPersistence({
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.documentElement.dataset.theme = theme;
+      const root = document.documentElement;
+      root.classList.add('theme-switching');
+      root.dataset.theme = theme;
+      void root.offsetHeight;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => root.classList.remove('theme-switching'));
+      } else {
+        root.classList.remove('theme-switching');
+      }
     }
     safeSet(THEME_KEY, theme);
   }, [theme]);
