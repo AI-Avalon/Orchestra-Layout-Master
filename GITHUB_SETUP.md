@@ -1,6 +1,20 @@
-# GitHub連携セットアップガイド
+# クラウド保存・共有セットアップガイド（Cloudflare KV / GitHub）
 
-Orchestra Layout MasterのプロジェクトデータをGitHubリポジトリに保存・一覧取得・削除し、共有リンクから開けるようにするための **Cloudflare Pages Functions** 設定手順です。
+Orchestra Layout Master は **サーバー設定なし** でもブラウザ内の **IndexedDB 保存**、**`#d=` 圧縮URLハッシュ共有**、**`.olm.json` ファイル保存/読込** が利用できます。
+短い `?id=...` 共有リンクやクラウド一覧を使いたい場合は、以下のいずれか（**Cloudflare KV 推奨**、または **GitHub リポジトリ連携**）を **Cloudflare Pages** に設定してください。
+
+> [!NOTE]
+> バックエンドAPI (`functions/api/*`) は **`LAYOUTS_KV` バインディングを最優先**で使用し、KV 未設定時のみ GitHub 環境変数 (`GH_TOKEN`, `GH_OWNER`, `GH_REPO`) にフォールバックします。
+
+## ⚡ 方法A: Cloudflare KV を使う（推奨・PAT不要）
+
+1. [Cloudflare Dashboard](https://dash.cloudflare.com/) で **Storage & Databases > Workers KV** から KV Namespace（例: `OLM_LAYOUTS`）を作成
+2. **Workers & Pages > 対象プロジェクト > Settings > Bindings > Add > KV namespace** を選択
+3. **Variable name** に **`LAYOUTS_KV`**、Namespace に手順1の KV を指定して保存（Production / Preview 両方に設定）
+4. 任意で **Environment variables** に **`SHARE_TTL_SECONDS`**（例: `2592000` = 30日、最小60秒）を設定すると自動期限切れが有効になります
+5. 再デプロイ後、アプリ内の「設定 > 接続テスト」で **`クラウド接続確認済み (Cloudflare KV)`** と表示されれば完了です
+
+## 🐙 方法B: GitHub API フォールバックを使う
 
 > [!IMPORTANT]
 > トークンはフロントエンド（`VITE_*`）には置かず、Cloudflare Pages Functions のサーバー側環境変数（`GH_TOKEN`, `GH_OWNER`, `GH_REPO`）として安全に管理します。
@@ -71,9 +85,11 @@ GH_REPO=orchestra-layout-storage
 
 | 変数名 | 必須 | 値・説明 |
 |--------|------|----------|
-| `GH_TOKEN` | 必須 | 手順2で作成した Fine-grained Personal Access Token |
-| `GH_OWNER` | 必須 | GitHubユーザー名または組織名 |
-| `GH_REPO` | 必須 | データ保存用の専用リポジトリ名 |
+| `LAYOUTS_KV` (Binding) | 推奨 | KV Namespace バインディング（設定時は GitHub 設定不要で高速保存） |
+| `SHARE_TTL_SECONDS` | 任意 | KV保存データの自動削除までの秒数（60以上の整数） |
+| `GH_TOKEN` | KV未使用時 | 手順2で作成した Fine-grained Personal Access Token |
+| `GH_OWNER` | KV未使用時 | GitHubユーザー名または組織名 |
+| `GH_REPO` | KV未使用時 | データ保存用の専用リポジトリ名 |
 | `API_AUTH_TOKEN` | 任意 | 保存/削除/一覧/読込APIを保護するための共有シークレット |
 | `API_REQUIRE_AUTH_ON_LOAD` | 任意 | `true` にすると `load` APIにも `API_AUTH_TOKEN` を要求 |
 | `ALLOWED_ORIGINS` | 任意 | 許可するオリジンのカンマ区切りリスト（例: `https://your-site.pages.dev`） |
@@ -84,10 +100,10 @@ GH_REPO=orchestra-layout-storage
 
 | エンドポイント | メソッド | 機能 |
 |----------------|----------|------|
-| `/api/save` | `POST` | プロジェクトJSONを作成・更新 (`layouts/<id>.json`) |
+| `/api/save` | `POST` | プロジェクトJSONを作成・更新（KV または `layouts/<id>.json`） |
 | `/api/load?id=<id>` | `GET` | 指定IDのプロジェクトJSONを取得 |
-| `/api/list` | `GET` | 保存済みプロジェクト一覧とメタデータを取得 |
-| `/api/delete?id=<id>` | `DELETE` | 指定IDのプロジェクトJSONをGitHubリポジトリから削除 |
+| `/api/list` | `GET` | 保存済みプロジェクト一覧（`?check=1` で使用中バックエンド判定） |
+| `/api/delete?id=<id>` | `DELETE` | 指定IDのプロジェクトJSONを削除 |
 
 ## ✅ 動作確認
 
@@ -106,7 +122,7 @@ GH_REPO=orchestra-layout-storage
 
 ### クラウド保存・一覧取得で設定エラー (`Config missing`) が返る
 
-- Cloudflare Pages の **Settings > Environment variables** に `GH_TOKEN`, `GH_OWNER`, `GH_REPO` が設定されているか確認
+- Cloudflare Pages の **Settings > Bindings** に `LAYOUTS_KV` が設定されているか、または **Environment variables** に `GH_TOKEN`, `GH_OWNER`, `GH_REPO` が設定されているか確認
 - 環境変数を追加・更新したあと、再デプロイを行ったか確認
 - ローカル開発では `.dev.vars` がプロジェクトルートに存在するか確認
 

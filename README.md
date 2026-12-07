@@ -14,7 +14,8 @@
 - 📄 **PDF/画像の下絵読込**: 舞台図面を背景として活用
 - 🎭 **7種類のプリセット配置**: 小編成（弦楽四重奏、木管五重奏、金管五重奏、ジャズコンボ）〜大編成（オーケストラ(2管)、ビッグバンド、合唱(4部混声)）の自動配置
 - 📤 **多彩な出力形式**: PowerPoint (.pptx), PDF, JPEG, PNG（背景透過）, Excel (.xlsx 備品リスト)
-- ☁️ **クラウド保存・共有・削除**: Cloudflare Pages Functions + GitHub API でプロジェクトをオンライン管理
+- 💾 **サーバー不要の保存・共有**: 端末内 **IndexedDB (`olm-db`)** への自動保存、**`#d=` 圧縮URLハッシュ共有**、**`.olm.json` ファイル保存/読込/D&D** に対応
+- ☁️ **クラウド短縮リンク（任意）**: **Cloudflare KV (`LAYOUTS_KV`)** または GitHub Contents API で `?id=` 短縮リンクを発行可能
 - 📱 **レスポンシブ対応**: PC、タブレット、スマートフォンで動作
 
 ## 🚀 セットアップ
@@ -23,7 +24,7 @@
 
 - Node.js 18以上（CI推奨: Node.js 22）
 - npm または yarn
-- GitHub Fine-grained Personal Access Token（保存・共有機能を使う場合）
+- GitHub Fine-grained Personal Access Token または Cloudflare KV（クラウド短縮リンクを使う場合のみ・未設定でも端末保存・URL共有・ファイル保存は利用可能）
 
 ### インストール
 
@@ -36,17 +37,13 @@ cd Orchestra-Layout-Master
 npm install
 ```
 
-### 環境変数の設定
+### 環境変数の設定（クラウド保存を使う場合・任意）
 
-保存・読込・一覧・削除APIは Cloudflare Pages Functions (`functions/api/*`) 経由で動作するため、トークンがクライアントバンドルに埋め込まれることはありません。
+Cloudflare Pages Functions (`functions/api/*`) は **Cloudflare KV (`LAYOUTS_KV`)** を優先し、KV 未設定時は GitHub Contents API (`GH_TOKEN`, `GH_OWNER`, `GH_REPO`) に自動フォールバックします。トークンがクライアントバンドルに埋め込まれることはありません。
+※ クラウド未接続でも、ブラウザ内の IndexedDB 自動保存・URLハッシュ共有 (`#d=...`)・`.olm.json` ファイル書き出し/D&D読込はそのまま利用できます。
 
-1. `.dev.vars.example` を `.dev.vars` にコピー:
-
-```bash
-cp .dev.vars.example .dev.vars
-```
-
-2. `.dev.vars` を編集して実際の値を設定:
+1. Cloudflare KV を使う場合（推奨）: Cloudflare Pages ダッシュボードの **Workers & Pages → 対象プロジェクト → Settings → Bindings → Add → KV namespace** から、変数名 **`LAYOUTS_KV`** で KV Namespace をバインドします（任意で環境変数 `SHARE_TTL_SECONDS` に秒数を指定すると自動期限切れになります）。
+2. GitHub API を使う場合の `.dev.vars` 設定（`.dev.vars.example` を `.dev.vars` にコピー）:
 
 ```ini
 # GitHub Fine-grained Personal Access Token
@@ -100,15 +97,20 @@ Cloudflare Pagesダッシュボードで以下を設定:
 - **Root directory**: `/` (デフォルト)
 - **Environment variables**: 以下で設定（Production & Previewの両方）
 
-### 3. 環境変数を設定
+### 3. 環境変数・KV バインディングを設定（クラウド共有を使う場合）
 
+**Cloudflare KV を使う場合（推奨）**:
+- **Settings > Bindings > Add > KV namespace** を開き、変数名に **`LAYOUTS_KV`** を設定してデプロイします。
+- 任意で `SHARE_TTL_SECONDS`（例: `2592000`）を設定すると共有リンクに有効期限を付けられます。
+
+**GitHub API フォールバックを使う場合**:
 Cloudflare Pagesダッシュボード（**Settings > Environment variables**）で以下の環境変数を設定（`GH_TOKEN` / `API_AUTH_TOKEN` は Secret として登録推奨）:
 
 | 変数名 | 必須 | 値・説明 |
 |--------|------|----------|
-| `GH_TOKEN` | 必須 | Fine-grained PAT（対象: 専用保存リポジトリのみ、権限: `Contents: Read and write`） |
-| `GH_OWNER` | 必須 | GitHubユーザー名または組織名 |
-| `GH_REPO` | 必須 | データ保存用リポジトリ名（専用Privateリポジトリ推奨） |
+| `GH_TOKEN` | 条件付 | Fine-grained PAT（KV未使用時必須。対象: 専用保存リポジトリのみ、権限: `Contents: Read and write`） |
+| `GH_OWNER` | 条件付 | GitHubユーザー名または組織名（KV未使用時必須） |
+| `GH_REPO` | 条件付 | データ保存用リポジトリ名（KV未使用時必須・専用Privateリポジトリ推奨） |
 | `API_AUTH_TOKEN` | 任意 | APIアクセス保護用の共有トークン |
 | `ALLOWED_ORIGINS` | 任意 | CORS許可オリジンのカンマ区切りリスト（例: `https://example.pages.dev`） |
 
@@ -120,11 +122,12 @@ Cloudflare Pagesダッシュボード（**Settings > Environment variables**）�
 
 ### 基本操作
 
-1. **アイテム追加**: 左サイドバーから楽器や機材のSVGをクリック
-2. **移動**: アイテムをドラッグして配置
-3. **編集**: アイテムをダブルクリックしてラベルやテキストを編集
+1. **アイテム追加**: 左サイドバーから楽器や機材のSVGをクリック、またはキャンバスへドラッグ&ドロップ（縮尺 `1:50` / `1:75` / `1:100` に応じた実寸比率で配置）
+2. **移動・パン**: アイテムをドラッグして移動、`Space + ドラッグ` または中ボタンドラッグでキャンバスをパン
+3. **編集・整列・前後順**: ダブルクリックでラベルやテキストを編集。上部の選択バーで色・文字サイズ・最前面/最背面・8方向の整列が可能
 4. **選択**: クリックで単一選択、ドラッグで範囲選択
-5. **削除**: 選択後、`Delete`キーまたは削除ボタン
+5. **保存と共有**: 端末内（IndexedDB）へ自動保存されるほか、ヘッダー「共有」からサーバー不要の圧縮URL (`#d=...`) 発行、`.olm.json` 保存/D&D読込、クラウド短縮リンク発行に対応
+6. **削除**: 選択後、`Delete`キーまたは削除ボタン
 
 ### キーボードショートカット
 
@@ -149,13 +152,14 @@ Cloudflare Pagesダッシュボード（**Settings > Environment variables**）�
 - **ビッグバンド**: Sax, Tp, Tb, リズム（約15名）
 - **合唱(4部混声)**: S, A, T, B + Pf（約30名）
 
-### エクスポート
+### エクスポート・共有
 
-- **PowerPoint (.pptx)**: 各要素を個別のシェイプとして出力
-- **PDF**: 高画質レンダリング（2倍解像度）
-- **JPEG**: 画像ファイルとして出力
-- **PNG（透過）**: 背景透過PNGとして出力
+- **PowerPoint (.pptx)**: 各要素を個別のシェイプとして出力（矢印・直線・mm実寸に対応）
+- **PDF**: 高画質レンダリング（ズーム倍率に依存しないA4横2倍解像度）
+- **JPEG / PNG（透過）**: ズーム非依存の高解像度ラスター画像
 - **Excel (.xlsx)**: 備品リスト（品目と数量）を出力
+- **図面データ (.olm.json)**: 下絵・縮尺込みの再編集用ファイル（キャンバスへのD&Dで読込可）
+- **URLハッシュ共有 (`#d=...`)**: `deflate-raw` 圧縮でURL自体に配置データを埋め込み（サーバー不要・即時共有）
 
 ## 🛠️ 技術スタック
 
@@ -167,10 +171,11 @@ Cloudflare Pagesダッシュボード（**Settings > Environment variables**）�
 - **Tailwind CSS**: ユーティリティファーストCSS
 - **Lucide React**: アイコンライブラリ
 
-### バックエンド
+### バックエンド / 永続化
 
+- **端末保存**: IndexedDB (`olm-db`) + compressed `#d=` URL hash + `.olm.json` ファイル
 - **Cloudflare Pages Functions**: サーバーレスAPI (`save.js`, `load.js`, `list.js`, `delete.js`)
-- **GitHub Contents API**: プロジェクトJSONの永続化ストレージ
+- **Cloudflare KV (`LAYOUTS_KV`) / GitHub Contents API**: プロジェクトJSONのクラウド共有ストレージ（KV優先・GitHub自動フォールバック）
 
 ### 主要ライブラリ
 

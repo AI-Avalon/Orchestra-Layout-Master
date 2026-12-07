@@ -295,3 +295,48 @@ Phase 2（Wave 0〜4）にて P0/P1 全項目および主要 P2 項目を実装�
 1. **データ保存先リポジトリの分離**: 環境変数 `GH_REPO` をアプリ本体リポジトリとは別のプライベートデータ専用リポジトリ（例: `orchestra-layout-storage`）へ切り替える（アプリ保存コミットによる本番ビルドの連続発火とソース改ざんリスクを遮断）。
 2. **PAT の最小権限化**: 既存の Classic PAT（`repo` 全権限）を失効させ、上記データ専用リポジトリの `Contents: Read and write` のみに限定した期限付き **Fine-grained PAT** を `GH_TOKEN` へ再設定する。
 3. **API 認証・CORS 環境変数の設定**: Cloudflare Pages の環境変数に任意の強固な `API_AUTH_TOKEN`（設定画面の「API認証トークン」欄からセッション内入力可能）および必要に応じ `ALLOWED_ORIGINS` を設定する。
+
+---
+
+## 10. Phase 3 改修結果（保存/共有刷新・プリセット/縮尺・製図CAD機能拡張）
+
+Phase 3（Wave A〜C + UI修正）にて、GitHub 依存なしの保存・共有経路、全 7 プリセットの物理解像（`mm` ベース）と向き・間隔の全面再設計、ズーム非依存エクスポート解像度、舞台方向ガイド・縮尺バー・Z順・色/文字サイズ・D&D・パン・プリセット入替/追加ダイアログを実装し、全検証ゲートを完了した。
+
+### 10.1 主な実装内容（Wave A〜C）
+- **保存・共有の4経路化 (`caac554`, `48c27fd`)**:
+  - **Cloudflare KV (`LAYOUTS_KV`) + GitHub フォールバック (`functions/api/*`)**: メタデータのみを使う 1 コール `list`、`SHARE_TTL_SECONDS` による有効期限設定、`?check=1` でのバックエンド種別 (`kv` / `github`) 返却、ローカルオフライン時の不要な `POST /api/save` 自動抑止。
+  - **IndexedDB 端末保存 (`olm-db`)**: `src/utils/storage.js` を大容量対応の IndexedDB へ刷新（既存 `localStorage` データ自動移行付き）。
+  - **URL ハッシュ共有 (`src/utils/urlShare.js`)**: `CompressionStream('deflate-raw')` + 短縮ソース辞書による `#d=...` 圧縮URL発行・読込、および 2MB 超デコード展開（zip-bomb）の中断ガード・アボート処理修正。
+  - **図面ファイル入出力 (`src/utils/projectFile.js`)**: 下絵・縮尺込みの `.olm.json` 書出し、ファイル選択、`StageCanvas` へのドラッグ&ドロップ読込。
+- **物理 `mm` 縮尺と全 7 プリセット再設計 (`314088c`)**:
+  - `scripts/generate-svg-manifest.js` により 534 SVG の物理寸法を `[name, wMm, hMm]` で出力。`STAGE_SCALES`（`1:50` / `1:75` / `1:100`）と `computeAssetPixelSize` を導入し、統一 `80px` によるサイズ逆転（椅子＞ピアノ等）を解消、`MAX_RASTER_EDGE = 400` へ引き上げ。
+  - `src/utils/presetBuilder.js` の全 7 プリセットを全面再設計（180度逆向きだった椅子/譜面台・`addPlayer` の横ズレ譜面台・中央ズレ・弦1プルト2人1譜面台・ビッグバンドの `譜面台ビッグバンド` と下手リズム隊配置を是正、各プリセット推奨縮尺 `recommendedScale` を連動）。
+- **製図 CAD UI・操作拡張 (`31502cc`, `9f279de`)**:
+  - `exporters.js`: PDF/PNG/JPEG 出力の `pixelRatio` をステージズーム倍率で正規化し、表示拡大率に依存しない A4 横 2x 品質へ統一。
+  - `SelectionBar.jsx` / `useElements.js`: 色・ラベル色変更、文字サイズ `- / +`、最前面/最背面移動、8方向整列・等間隔配置、`addElements` の `{ replace }` 履歴保持を追加。
+  - `AssetBrowser.jsx` / `StageCanvas.jsx` / `GridLayer.jsx` / `StatusBar.jsx`: クイックツール 5 種（文字/矩形/円/矢印/直線）、パレット D&D 配置、`Space + ドラッグ` / 中ボタンパン、舞台方向ガイド（`舞台奥 (BACK)` / `▼ 客席 / 舞台前 (FRONT)` / `下手 (L)` / `上手 (R)`）と左下部縮尺バー、縮尺セレクターを追加。
+  - `App.css` / `useProjectPersistence.js`: `html.theme-switching` によるアトミックなテーマ切替（`設定` モーダル内の `.toggle-row` 白背景フラッシュをゼロ化）、ダーク時 `--ink-2: #E4E4E7` 改善、`.preset-desc` 折り返し、デスクトップ幅 (`>=1200px`) での UUID フル表示を実施。
+
+### 10.2 Phase 3 検証実測サマリー
+
+| 検証項目 | コマンド / 手段 | 結果・実測値 |
+|---|---|---|
+| **ESLint (`npm.cmd run lint`)** | ESLint v9.39.5 | **Exit 0（0 errors, 0 warnings）** |
+| **本番ビルド (`npm.cmd run build`)** | Vite 5.4.21 | **Exit 0（6.57s / 534 SVG / >500 kB 警告 0 件）** (`index-C68l8U5N.js` `126.62 kB` / `gzip 42.11 kB`, `index-BbS6c-Jb.css` `41.69 kB` / `gzip 7.43 kB`, `react-vendor` `129.75 kB`, `konva-vendor` `296.76 kB`, `lucide-vendor` `33.06 kB`) |
+| **API (KV + GitHub フォールバック)** | `verify_phase3.mjs`（モック KV / fetch） | **PASS**（KV `get()` 0回リスト、`SHARE_TTL_SECONDS=3600` TTL確認、`?check=1` `{ ok: true, backend: 'kv' }`、`API_AUTH_TOKEN` 401制御、503未設定応答、GitHub API 切替確認） |
+| **全 7 プリセット幾何検証** | `verify_phase3.mjs`（対 `A4_W=1189, A4_H=841`） | **全 7 種 PASS**（`quartet`:8 / `chamber`:10 / `brass`:10 / `jazz`:7 / `orchestra`:87 / `bigband`:30 / `choir`:26、全種 **`oob=0` / `chairOverlaps=0` / `standChairOverlap=0` / `wrongDir=0`**、`choir` 中央対称 `594.5`） |
+| **圧縮 URL・`.olm.json`・Excel/検証** | `verify_phase3.mjs` | **PASS**（87 要素 `2管編成オーケストラ` で **`#d=` 長 1,775 文字**、zip-bomb 拒否、`.olm.json` 25MB/JSON検証、`xlsxWriter` 数式エスケープ、保存済み `layouts/` 10 件合格） |
+| **AI スロップ・A11y 静的検査** | `verify_phase3.mjs` | **AI スロップ 0 件**（紫配色/gradient/blur/強シャドウ/角丸≥10px/絵文字/生記号/`transition:all`/`!important`/`outline:none`/`<11px`/native dialog/bak すべて 0。`aria-*` 215、`role` 15、`tabular-nums` 15） |
+| **ブラウザ機能・レスポンシブ監査** | `Auditor 1` (`http://127.0.0.1:4173`) | **7/7 項目 PASS**（コンソールエラー 0、未接続時 `POST /api/save` 0 回、プリセット入替/追加ダイアログ＋Undo、`矢印`/`直線`＋選択バー、縮尺切替、`#d=` 441 文字URLの別タブオフライン復元、`1024×768`/`768×1024`/`390×844` モバイル 5 ボタン折れなし。証拠: `final_step_53.png`） |
+| **独立ビジュアル UI レビュー** | `Reviewer 2` (`http://127.0.0.1:4173`) | **全項目 PASS**（全プリセット向き・`mm` 比率・1プルト2人・下手リズム隊・舞台方向ガイド・縮尺バー・ダーク切替即時コントラスト・UUID 非省略表示を確認。証拠: `final_step_34.png` / 再検証 `final_step_77.png`） |
+
+> [!NOTE]
+> `2管編成オーケストラ` の弦楽 1 プルト2人配置 (`pairOffset = chair.w * 0.68`) では、内弦弧の隣接プルトとの椅子間距離 (`minInterChair = 40.9 px`、椅子幅 `30.8 px`) を保つため、縦方向に近い端プルトで下側椅子の白背景ラベルが上側椅子の縁に近接するトレードオフを残している（椅子重なり `0`・全ラベル可読であることを目視確認済）。
+
+### 10.3 Phase 3 コミット履歴
+- `caac554`: Cloudflare KV / IndexedDB / `#d=` 圧縮 URL 共有 / `.olm.json` / 自動保存抑止
+- `314088c`: `manifest.json` 物理 `mm` 寸法、縮尺定数、全 7 プリセット再設計
+- `31502cc`: ズーム非依存出力 DPI、Z順・色・文字サイズ、舞台方向ガイド、D&D、パン、`ShareModal` 統合
+- `48c27fd`: `urlShare.js` 解凍サイズ超過アボート時の未処理 Rejection 修正
+- `9f279de`: ダークモード切替のアトミック化、`--ink-2` コントラスト、プリセット説明折り返し、UUID 全文表示
+
